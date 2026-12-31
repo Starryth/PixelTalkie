@@ -5,7 +5,7 @@
   <img src="../images/logo-light.svg" width="324" alt="PixelTalkie">
 </picture>
 
-### Pixel-Style Voice Chat for Gaming Friends: No Accounts, Direct or Self-Hosted
+### Pixel-Style Voice Chat for Gaming Friends: No Accounts, Direct P2P or Self-Hosted
 
 <p>
   <a href="../../../../releases/tag/v0.9.6"><img src="https://img.shields.io/badge/Release-v0.9.6-f2ad22?style=flat-square" alt="Release v0.9.6"></a>
@@ -33,7 +33,7 @@
 
 ---
 
-**PixelTalkie** is an MIT-licensed Windows voice app for talking, chatting and sharing your screen while you play with a few friends. It has no accounts and no central server: friends on the same **local or virtual network** connect to each other directly, or you can run the included server on **a machine of your own**. A room holds up to 16 people.
+**PixelTalkie** is an MIT-licensed Windows voice app for talking, chatting and sharing your screen while you play with a few friends. It has no accounts and no central server: friends on the same **local or virtual network** connect to each other directly, or you can deploy the server on **a machine of your own**. A room holds up to 16 people.
 
 > **🎮 Just want to start talking?** Everyone [downloads](#downloads) and unzips the app, runs `pixeltalkie.exe`, and joins the same local network, or the same network in a VPN app of your choice. One person clicks “Create and enter”. Everyone else clicks “Join” under “Nearby rooms”.
 
@@ -44,7 +44,7 @@
 ## Features
 
 - **No sign-up, two ways to connect**: Peer to peer, data goes straight between friends and rooms show up in the lobby by themselves. With your own server, friends only need an address and a password, and nobody needs VPN software. One app does both.
-- **Screen sharing that encodes only once**: Your graphics card encodes H.264 once and every viewer gets the same picture, so more viewers do not cost more GPU. Up to 2160p at 120 fps, from 1 to 50 Mbps, with a recommended bitrate for each resolution and frame rate. Adaptive bitrate is on by default: it steps down on a slow network and climbs back afterwards.
+- **Screen sharing**: Your graphics card encodes H.264 once and every viewer gets the same picture, so more viewers do not cost more GPU. Up to 4K at 120 fps, from 1 to 50 Mbps, with a recommended bitrate for each resolution and frame rate. Adaptive bitrate is on by default: it steps down on a slow network and climbs back afterwards.
 - **Shared sound without the echo**: Sharing a whole screen includes the computer's sound but leaves out your friends' voices. Sharing one window includes only that program's sound.
 - **Clear voices in noisy rooms**: Three levels of noise reduction remove keyboard, mouse and fan noise, along with voice enhancement and automatic volume. Keep the mic open, send only when you speak, or use push to talk. Shortcuts work inside games too.
 - **A handheld-console look**: 54 pixel avatars that open their mouths when you talk and wear a mask when you are muted. Light and dark themes, Chinese and English, and an in-game overlay.
@@ -71,7 +71,7 @@ The current version is `v0.9.6`. All files are on [Releases](../../../../release
 | Platform | What it is | Download | Notes |
 | :--- | :--- | :--- | :--- |
 | **Windows (`x64`)** | App | [`PixelTalkie-0.9.6.zip`](../../../../releases/download/v0.9.6/PixelTalkie-0.9.6.zip) | The right one for most computers. Unzip and run `pixeltalkie.exe` |
-| **Windows (`arm64`)** | App | [`PixelTalkie-0.9.6-arm64.zip`](../../../../releases/download/v0.9.6/PixelTalkie-0.9.6-arm64.zip) | For ARM computers such as Snapdragon laptops. Not yet tried on real hardware |
+| **Windows (`arm64`)** | App | [`PixelTalkie-0.9.6-arm64.zip`](../../../../releases/download/v0.9.6/PixelTalkie-0.9.6-arm64.zip) | For ARM computers such as Snapdragon laptops |
 | **Windows (`x64`)** | Server | [`PixelTalkie-Server-0.9.6.zip`](../../../../releases/download/v0.9.6/PixelTalkie-Server-0.9.6.zip) | Unzip and run `pixeltalkie-server.exe`. The password is shown in its window |
 | **Linux (`x86_64`)** | Server | [`PixelTalkie-Server-0.9.6-linux.tar.gz`](../../../../releases/download/v0.9.6/PixelTalkie-Server-0.9.6-linux.tar.gz) | Needs systemd. One command installs it, and it starts with the system |
 
@@ -184,5 +184,4 @@ Bug reports and ideas are welcome in [Issues](../../../../issues), and so are pu
 Released under the [MIT License](../../LICENSE). Third-party code, fonts and icons are listed in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), and every dependency with its license text in [THIRD_PARTY_LICENSES.txt](../../THIRD_PARTY_LICENSES.txt).
 
 - **Who can see what**: Voice is encrypted between members, and a server only forwards it without being able to listen. Shared screens and chat are encrypted on the way but pass through the server, so whoever runs it could technically see them. Only use a server run by you or a friend you trust.
-- **No VPN included**: PixelTalkie does not provide a VPN or proxy. If you are not on the same local network, bring your own VPN app or server.
-- **Old name**: Versions up to 0.9.5 were called Contact. Your settings carry over, and old and new versions can share a room.
+- **No VPN included**: PixelTalkie does not provide a VPN or proxy. If you are not on the same local network, bring your own VPN app (such as Radmin VPN or Tailscale) or server.
