@@ -1,0 +1,72 @@
+[package]
+name = "pixeltalkie"
+version = "0.9.6"
+description = "Voice rooms and screen sharing over a virtual LAN"
+edition = "2021"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+pixeltalkie-core = { path = "../core" }
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+sha2 = "0.10"
+hex = "0.4"
+if-addrs = "0.16"
+socket2 = "0.6"
+str0m = { version = "0.26", default-features = false, features = ["wincrypto"] }
+unsafe-libopus = "0.2"
+jpeg-encoder = "0.7"
+base64 = "0.22"
+log = "0.4"
+wasapi = "0.29"
+# Tauri 用的就是它，这里只是为了直接调用一个 Tauri 没有提供的接口
+webview2-com = "0.39"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# 只用一种构建方式，省去维护两套产物
+[profile.release]
+opt-level = 2
+codegen-units = 16
+strip = true
+# 不把编译这台电脑上的路径（里面有用户名）写进程序，报错时仍能看到是哪个源文件
+trim-paths = "object"
+panic = "unwind"

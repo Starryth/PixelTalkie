@@ -1,0 +1,31 @@
+[package]
+name = "pixeltalkie-server"
+version = "0.9.6"
+description = "Self-hosted relay server for PixelTalkie: voice, screen sharing and chat"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pixeltalkie-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 用纯 Rust 的加密实现，Windows 和 Linux 上是同一份代码
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+md-5 = "0.10"
+rand = "0.9"
+hex = "0.4"
+socket2 = "0.6"
+if-addrs = "0.16"
+include_dir = "0.7"
+log = "0.4"
+
+[profile.release]
+opt-level = 3
+codegen-units = 16
+strip = true
+# 不把编译这台电脑上的路径（里面有用户名）写进程序，报错时仍能看到是哪个源文件
+trim-paths = "object"

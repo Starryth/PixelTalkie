@@ -1,0 +1,917 @@
+@import "tailwindcss";
+
+/* 点阵字体：缝合像素字体（OFL）。拉丁和中文分两个文件，用到才读 */
+@font-face {
+  font-family: "Pixel 10";
+  src: url("./fonts/pixel10-extra.woff2") format("woff2");
+  font-display: block;
+}
+@font-face {
+  font-family: "Pixel 10";
+  src: url("./fonts/pixel10-latin.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+20-7E;
+}
+@font-face {
+  font-family: "Pixel 12";
+  src: url("./fonts/pixel12-extra.woff2") format("woff2");
+  font-display: block;
+}
+@font-face {
+  font-family: "Pixel 12";
+  src: url("./fonts/pixel12-latin.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+20-7E;
+}
+
+/* 颜色都成对写：浅色、深色。跟随系统，也可以在设置里固定（html 上的 data-theme） */
+:root {
+  color-scheme: light dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@theme {
+  --color-ground: light-dark(#cdd9a6, #18261f);
+  --color-panel: light-dark(#e2ebc4, #24382c);
+  /* 凹进去的地方：输入框、滑轨、血条的底 */
+  --color-well: light-dark(#f3f7e2, #121c17);
+  --color-face: light-dark(#b7c78c, #3b5846);
+  --color-line: light-dark(#8fa06a, #4d6b55);
+  --color-text: light-dark(#24331d, #cfe8a4);
+  --color-dim: light-dark(#4a5d3a, #96b780);
+  /* 亮黄：正在说话、主要按钮、选中的东西；上面的字用 ink */
+  --color-accent: light-dark(#f2ad22, #ffcf5a);
+  --color-ink: light-dark(#24331d, #18261f);
+  --color-gold: light-dark(#7a4500, #ffcf5a);
+  --color-red: light-dark(#a02812, #ff9782);
+  --color-red-fill: light-dark(#ea7a61, #f08873);
+  --font-sans: var(--body-font), "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  /* 画面是像素的，动作是连续的：起步快、收尾慢。早先做成一格一格跳，看着就是卡 */
+  --ease-glide: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root {
+  --edge: var(--color-text);
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  background: var(--color-ground);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--body-size);
+  line-height: var(--body-line);
+  font-weight: 400;
+  font-synthesis: none;
+  user-select: none;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+input,
+textarea,
+select,
+button {
+  font-size: inherit;
+  line-height: inherit;
+}
+::-webkit-scrollbar {
+  width: 12px;
+}
+::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  background: var(--color-line) content-box;
+}
+:focus-visible {
+  outline: var(--px) solid var(--color-accent);
+  outline-offset: var(--px);
+}
+dialog:focus-visible {
+  outline: none;
+}
+::selection {
+  background: var(--color-accent);
+  color: var(--color-ink);
+}
+.icon {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+}
+.icon[data-big] {
+  width: calc(var(--icon) * 2);
+  height: calc(var(--icon) * 2);
+}
+
+/* 四边各伸出一格、四个角缺一格，就是老游戏的方框 */
+@utility box {
+  background: var(--color-panel);
+  box-shadow:
+    0 calc(var(--px) * -1) 0 var(--edge),
+    0 var(--px) 0 var(--edge),
+    calc(var(--px) * -1) 0 0 var(--edge),
+    var(--px) 0 0 var(--edge);
+}
+@utility t-title {
+  font-family: var(--title-font), var(--font-sans);
+  font-size: var(--title-size);
+  line-height: var(--title-line);
+}
+/* 按钮：底边多一条暗线，按下去整个往下掉一格 */
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 whitespace-nowrap;
+  --edge: var(--color-text);
+  height: 36px;
+  padding: 0 16px;
+  background: var(--color-panel);
+  transition: background-color 0.12s, color 0.12s, transform 0.08s;
+  box-shadow:
+    inset 0 calc(var(--px) * -1) 0 rgb(0 0 0 / 0.22),
+    0 calc(var(--px) * -1) 0 var(--edge),
+    0 var(--px) 0 var(--edge),
+    calc(var(--px) * -1) 0 0 var(--edge),
+    var(--px) 0 0 var(--edge);
+  &:hover:not(:disabled) {
+    background: var(--color-text);
+    color: var(--color-ground);
+  }
+  &:active:not(:disabled) {
+    transform: translateY(var(--px));
+    box-shadow:
+      0 calc(var(--px) * -1) 0 var(--edge),
+      0 var(--px) 0 var(--edge),
+      calc(var(--px) * -1) 0 0 var(--edge),
+      var(--px) 0 0 var(--edge);
+  }
+  &:disabled {
+    --edge: var(--color-line);
+    color: var(--color-dim);
+  }
+}
+@utility btn-main {
+  @apply btn;
+  background: var(--color-accent);
+  color: var(--color-ink);
+  &:disabled {
+    background: var(--color-panel);
+  }
+}
+/* 只有图标的小按钮 */
+@utility btn-icon {
+  @apply grid shrink-0 place-items-center;
+  width: calc(var(--icon) + 12px);
+  height: calc(var(--icon) + 12px);
+  transition: background-color 0.12s, color 0.12s, transform 0.08s;
+  &:hover:not(:disabled) {
+    background: var(--color-text);
+    color: var(--color-ground);
+  }
+  &:active:not(:disabled) {
+    transform: translateY(var(--px));
+  }
+  &:disabled {
+    color: var(--color-line);
+  }
+}
+@utility field {
+  @apply w-full select-text;
+  --edge: var(--color-line);
+  height: 36px;
+  padding: 0 12px;
+  background: var(--color-well);
+  box-shadow:
+    0 calc(var(--px) * -1) 0 var(--edge),
+    0 var(--px) 0 var(--edge),
+    calc(var(--px) * -1) 0 0 var(--edge),
+    var(--px) 0 0 var(--edge);
+  &::placeholder {
+    color: var(--color-dim);
+    opacity: 0.8;
+  }
+  &:focus {
+    outline: none;
+    --edge: var(--color-accent);
+  }
+}
+/* 设置里的分组：一个方框，里面一行一项 */
+@utility group-box {
+  @apply box;
+  --edge: var(--color-line);
+  & > * + * {
+    border-top: var(--dot) dashed var(--color-line);
+  }
+}
+
+/* ---------- 头像：14×14 格的小人，嘴巴跟着声音张合 ---------- */
+.avatar {
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--s);
+  height: var(--s);
+  overflow: hidden;
+  background: var(--color-face);
+}
+.avatar .meter,
+.avatar .body {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.avatar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.avatar[data-off="true"] svg {
+  filter: grayscale(0.4) brightness(0.84);
+}
+.avatar .meter.mouth {
+  /* 嘴占 2×2 格，每个头像的嘴在哪里不一样 */
+  inset: calc(100% * var(--my) / 14) calc(100% * (12 - var(--mx)) / 14) calc(100% * (12 - var(--my)) / 14) calc(100% * var(--mx) / 14);
+}
+.meter.mouth > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--gape, #5d1f1a);
+  transform: scale(0);
+  transition: transform 0.09s ease-out;
+}
+/* 响度每 50 毫秒更新一次，中间由显卡补上，屏幕刷新多快就动多顺 */
+.avatar .body {
+  transition: transform 0.12s ease-out;
+}
+.avatar[data-off="true"] .mouth {
+  visibility: hidden;
+}
+/* 窗口没在用：不补中间帧。补帧要显卡一直重画，占用会多一倍，打游戏时不值得 */
+:root[data-active="false"] .meter > i {
+  transition: none;
+}
+/* 换头像的小铅笔。大厅里一直显示，房间里鼠标移上去才出现，免得挡脸 */
+.avatar > .edit {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: calc(var(--icon) + 8px);
+  height: calc(var(--icon) + 8px);
+  background: var(--color-text);
+  color: var(--color-ground);
+  transition: background-color 0.12s, color 0.12s, opacity 0.12s;
+}
+.avatar:is(:hover, :focus-visible) > .edit {
+  background: var(--color-accent);
+  color: var(--color-ink);
+}
+@media (hover: hover) {
+  .card > .avatar:not(:hover, :focus-visible) > .edit {
+    opacity: 0;
+  }
+}
+:is(.room[data-theater="true"], .roster[data-crowd="true"]) .card > .avatar > .edit {
+  display: none;
+}
+@keyframes pop {
+  from {
+    transform: scale(0.82);
+  }
+}
+.avatar.pop {
+  animation: pop 0.24s var(--ease-glide);
+}
+/* 挑头像的格子 */
+.faces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--face-l));
+  justify-content: space-between;
+  gap: calc(var(--px) * 6);
+  padding: var(--px);
+}
+.faces > button {
+  transition: transform 0.16s var(--ease-glide), box-shadow 0.12s;
+}
+.faces > button:hover {
+  transform: translateY(calc(var(--px) * -1));
+}
+.faces > button[aria-pressed="true"] {
+  box-shadow:
+    0 calc(var(--px) * -1) 0 var(--color-accent),
+    0 var(--px) 0 var(--color-accent),
+    calc(var(--px) * -1) 0 0 var(--color-accent),
+    var(--px) 0 0 var(--color-accent);
+}
+[data-speaking="true"] .name {
+  color: var(--color-gold);
+}
+
+/* ---------- 血条：里面的色块连续移动，格线是盖在上面不动的 ---------- */
+.meter.bar {
+  position: relative;
+  display: block;
+  /* 连同末尾的间隔正好分成十二等份，每一格的边才落在整像素上 */
+  width: calc(round(down, 100% + var(--px), var(--dot) * 12) - var(--px));
+  height: calc(var(--px) * 4);
+  overflow: hidden;
+  background: var(--color-well);
+}
+.meter.bar > i {
+  display: block;
+  width: calc(100% + var(--px));
+  height: 100%;
+  background: var(--color-dim);
+  transform: translateX(-102%);
+  transition: transform 0.1s linear, background-color 0.15s;
+  will-change: transform;
+}
+[data-speaking="true"] .meter.bar > i,
+.meter.bar.lit > i {
+  background: var(--color-accent);
+}
+.meter.bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--px) * -1) 0 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(100% / 12 - var(--px)), var(--color-panel) 0 calc(100% / 12));
+}
+
+/* ---------- 滑块 ---------- */
+.fader {
+  --at: 50%;
+  --mark: 50%;
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  background: linear-gradient(90deg, var(--color-accent) var(--at), var(--color-well) var(--at)) center / 100% calc(var(--px) * 3) no-repeat;
+}
+/* 带一条短线：音量是正中的 100%，码率是推荐值 */
+.fader.marked {
+  background:
+    linear-gradient(var(--color-dim) 0 0) var(--mark) center / var(--px) calc(var(--px) * 6) no-repeat,
+    linear-gradient(90deg, var(--color-accent) var(--at), var(--color-well) var(--at)) center / 100% calc(var(--px) * 3) no-repeat;
+}
+.fader::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 20px;
+  background: var(--color-text);
+}
+.fader:hover::-webkit-slider-thumb,
+.fader:active::-webkit-slider-thumb {
+  background: var(--color-accent);
+}
+.fader:active::-webkit-slider-thumb {
+  height: 24px;
+}
+/* ---------- 开关 ---------- */
+.switch {
+  --edge: var(--color-text);
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 20px;
+  margin: var(--px);
+  background: var(--color-well);
+  transition: background-color 0.18s;
+  box-shadow:
+    0 calc(var(--px) * -1) 0 var(--edge),
+    0 var(--px) 0 var(--edge),
+    calc(var(--px) * -1) 0 0 var(--edge),
+    var(--px) 0 0 var(--edge);
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: 14px;
+  background: var(--color-dim);
+  transition: transform 0.18s var(--ease-glide), background-color 0.18s;
+}
+.switch:checked {
+  background: var(--color-accent);
+}
+.switch:checked::before {
+  background: var(--color-ink);
+  transform: translateX(18px);
+}
+
+/* ---------- 几选一 ---------- */
+.segmented {
+  position: relative;
+  display: flex;
+  background: var(--color-well);
+}
+/* 黄色底块，滑到选中的那一项下面。位置由组件算好 */
+.segmented > .thumb {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--w);
+  background: var(--color-accent);
+  transform: translateX(var(--x));
+  transition: transform 0.22s var(--ease-glide), width 0.22s var(--ease-glide);
+}
+.segmented > button {
+  position: relative;
+  transition: color 0.16s;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-dim);
+}
+.segmented > button:hover {
+  color: var(--color-text);
+}
+.segmented > button[aria-pressed="true"] {
+  color: var(--color-ink);
+}
+
+/* ---------- 下拉菜单：新版浏览器可以完全自己画，旧的保留系统样式 ---------- */
+@supports (appearance: base-select) {
+  select.field,
+  select.field::picker(select) {
+    appearance: base-select;
+  }
+  /* 设备名可能很长：框里放不下就省略，列表和框一样宽，放不下就换行 */
+  select.field {
+    position: relative;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    overflow: hidden;
+    padding-right: 36px;
+    border: 0;
+    line-height: 36px;
+    white-space: normal;
+    word-break: break-all;
+  }
+  select.field::picker-icon {
+    content: "▼";
+    position: absolute;
+    top: 0;
+    right: 12px;
+    color: var(--color-dim);
+  }
+  select.field::picker(select) {
+    box-sizing: border-box;
+    width: calc(anchor-size(width) + var(--px) * 2);
+    max-height: 236px;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+    margin: calc(var(--px) * 2) calc(var(--px) * -1);
+    padding: 4px;
+    border: var(--px) solid var(--color-text);
+    background: var(--color-panel);
+    color: var(--color-text);
+  }
+  select.field option {
+    padding: 4px 8px;
+    line-height: var(--body-line);
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+  select.field option::checkmark {
+    content: "▶";
+  }
+  select.field option:is(:hover, :focus) {
+    outline: none;
+    background: var(--color-accent);
+    color: var(--color-ink);
+  }
+}
+
+/* ---------- 对话框 ---------- */
+dialog.sheet {
+  transition:
+    opacity 0.2s var(--ease-glide),
+    transform 0.24s var(--ease-glide);
+}
+dialog.sheet::backdrop {
+  background: rgb(8 14 10 / 0.62);
+  transition: opacity 0.2s;
+}
+@starting-style {
+  dialog.sheet[open]::backdrop {
+    opacity: 0;
+  }
+  dialog.sheet[open] {
+    opacity: 0;
+    transform: translateY(calc(var(--px) * 8));
+  }
+}
+
+/* ---------- 出场 ---------- */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--px) * 6));
+  }
+}
+@keyframes drop {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--px) * -8));
+  }
+}
+.rise {
+  animation: rise 0.28s var(--ease-glide) backwards;
+}
+.drop {
+  animation: drop 0.28s var(--ease-glide) backwards;
+}
+/* 大厅和房间互相切换 */
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+.page {
+  animation: appear 0.22s ease-out;
+}
+/* 换外观时整个画面淡过去 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.24s;
+  animation-timing-function: ease-out;
+}
+
+/* ---------- 房间 ---------- */
+.room {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+  padding: 12px;
+}
+.party {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* 方框的边伸在外面，留出位置免得被裁掉 */
+  padding: var(--px);
+}
+.roster {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 176px));
+  justify-content: center;
+  gap: 20px;
+  margin: auto 0;
+  padding: 16px var(--px);
+}
+.card {
+  display: grid;
+  grid-template: "face" auto "name" auto "bar" auto "note" auto / minmax(0, 1fr);
+  justify-items: center;
+  align-content: start;
+  gap: 8px;
+  padding: 16px 12px 12px;
+  text-align: center;
+}
+.card > * {
+  max-width: 100%;
+}
+.card > .avatar {
+  --s: var(--face-xl);
+  grid-area: face;
+}
+.card > :is(.note, .more) {
+  width: 100%;
+}
+.card > .title {
+  grid-area: name;
+  min-height: max(var(--body-line), var(--icon));
+}
+.card > .bar {
+  grid-area: bar;
+}
+.card > .note {
+  grid-area: note;
+}
+.card > .more {
+  grid-column: 1 / -1;
+}
+.card[data-speaking="true"] {
+  --edge: var(--color-accent);
+}
+/* 空位 */
+.card.empty {
+  background: none;
+  box-shadow: none;
+  outline: var(--px) dashed var(--color-line);
+  outline-offset: calc(var(--px) * -1);
+  color: var(--color-dim);
+}
+.card.empty > .avatar {
+  display: grid;
+  place-items: center;
+  background: none;
+}
+@media (max-height: 640px) {
+  .roster .card > .avatar {
+    --s: var(--face-l);
+  }
+}
+/* 最矮的窗口里先省掉可有可无的东西，少滚动 */
+@media (max-height: 560px) {
+  .hint {
+    display: none;
+  }
+  .me > .avatar {
+    --s: var(--face-l) !important;
+  }
+}
+
+/* 人多时换成横着的小卡片，按窗口宽度能排几列排几列 */
+.roster[data-crowd="true"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13em), 1fr));
+  gap: 12px;
+}
+/* 状态和滑块并成一行，少占高度；百分比把鼠标停在滑块上能看到 */
+.roster[data-crowd="true"] .note:has(.fader) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.roster[data-crowd="true"] .note > p {
+  flex: 0 1 auto;
+  min-width: 3.2em;
+}
+.roster[data-crowd="true"] .note > div {
+  flex: 1 0 2em;
+}
+.roster[data-crowd="true"] .note > div > span {
+  display: none;
+}
+/* 看共享时，名单收成左边一列，画面占中间 */
+.room[data-theater="true"] .roster {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: calc(var(--px) * 3);
+  margin: 0;
+  flex: 1;
+  padding: calc(var(--px) * 2) var(--px);
+}
+:is(.room[data-theater="true"], .roster[data-crowd="true"]) .card {
+  grid-template: "face name" auto "face bar" auto "face note" auto / auto minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 4px 12px;
+  padding: 8px;
+  text-align: left;
+}
+:is(.room[data-theater="true"], .roster[data-crowd="true"]) .card > .avatar {
+  --s: var(--face-m);
+}
+:is(.room[data-theater="true"], .roster[data-crowd="true"]) .card > .title {
+  justify-content: flex-start;
+}
+.room[data-theater="true"] .card.empty {
+  display: none;
+}
+.room[data-theater="true"] {
+  grid-template-columns: 256px minmax(0, 1fr) auto;
+}
+.room[data-theater="true"] .party {
+  grid-row: 1 / 3;
+}
+
+/* 底部的菜单 */
+.dock {
+  grid-area: 2 / 1;
+  container-type: inline-size;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  margin: 12px var(--px) var(--px);
+  padding: 6px;
+}
+.cmd {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  white-space: nowrap;
+  transition: background-color 0.12s, color 0.12s, transform 0.08s;
+}
+.cmd:hover {
+  background: var(--color-text);
+  color: var(--color-ground);
+}
+.cmd:active {
+  transform: translateY(var(--px));
+}
+.cmd.main {
+  background: var(--color-accent);
+  color: var(--color-ink);
+}
+.cmd[aria-pressed="true"].warn,
+.cmd.warn[data-on="true"] {
+  background: var(--color-red-fill);
+  color: var(--color-ink);
+}
+/* 位置不够时只留图标 */
+/* 六个按钮的图标和间距共 380px，加上 14 个字；放不下就只留图标 */
+@container (max-width: calc(384px + 14em)) {
+  .cmd:not(.main) > .word {
+    display: none;
+  }
+}
+
+/* 看共享：四周变黑，手一停菜单就让开 */
+.room[data-theater="true"] {
+  background: #000;
+}
+.room[data-theater="true"] .dock {
+  z-index: 20;
+  grid-area: 2 / 2;
+  margin-inline: 16px;
+}
+.dock,
+.player-bar {
+  transition:
+    transform 0.24s var(--ease-glide),
+    opacity 0.2s ease-out;
+}
+@media (hover: hover) {
+  .room[data-idle="true"] .dock:not(:hover, :focus-within) {
+    opacity: 0;
+    transform: translateY(calc(var(--px) * 8));
+    pointer-events: none;
+  }
+  .player-bar {
+    opacity: 0;
+    transform: translateY(calc(var(--px) * -5));
+  }
+  .player:is(:hover, :focus-within) .player-bar {
+    opacity: 1;
+    transform: none;
+  }
+  .room[data-idle="true"] .player:not(:has(.player-bar:hover, .player-bar :focus-visible)) .player-bar {
+    opacity: 0;
+    transform: translateY(calc(var(--px) * -5));
+  }
+  .room[data-idle="true"] .player {
+    cursor: none;
+  }
+}
+
+/* 聊天栏：宽窗口把名单推开，窄窗口盖在上面但不挡菜单 */
+.chat-slot {
+  z-index: 20;
+  grid-column: -2 / -1;
+  grid-row: 1 / -1;
+  min-height: 0;
+  width: 0;
+  overflow: hidden;
+  padding: var(--px) 0;
+  transition: width 0.24s var(--ease-glide);
+}
+.chat-slot[data-open="true"] {
+  width: calc(332px + var(--px));
+}
+@starting-style {
+  .chat-slot[data-open="true"] {
+    width: 0;
+  }
+}
+.chat-slot > * {
+  width: 320px;
+  height: 100%;
+  margin-left: 12px;
+  /* 宽度固定，外面怎么变都不用重新排版里面的消息 */
+  contain: layout paint;
+}
+@media (max-width: 1023px) {
+  .chat-slot {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    bottom: 88px;
+    opacity: 0;
+    transform: translateX(calc(var(--px) * 12));
+    transition: opacity 0.18s ease-out, transform 0.24s var(--ease-glide);
+    width: calc(332px + var(--px));
+  }
+  .chat-slot[data-open="true"] {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    .chat-slot[data-open="true"] {
+      width: calc(332px + var(--px));
+      opacity: 0;
+      transform: translateX(calc(var(--px) * 12));
+    }
+  }
+}
+
+/* 比电脑版最小的窗口还窄，只有浏览器会遇到：名单排两列；看共享时左右放不下，改成画面在上、名单在下 */
+@media (max-width: 639px) {
+  .roster {
+    grid-template-columns: repeat(2, minmax(0, 176px));
+  }
+  .room[data-theater="true"] {
+    grid-template: minmax(0, 3fr) minmax(0, 2fr) auto / minmax(0, 1fr);
+  }
+  .wall {
+    grid-area: 1 / 1;
+    margin: -12px -12px 12px;
+  }
+  .room[data-theater="true"] .party {
+    grid-row: 2;
+  }
+  .room[data-theater="true"] .dock {
+    grid-area: 3 / 1;
+  }
+}
+
+/* ---------- 正在寻找房间：两边的信号由内向外亮起来，由 data-frame 控制 ---------- */
+.signal {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--px) * 3);
+}
+.signal > i {
+  width: calc(var(--px) * 2);
+  background: var(--color-line);
+}
+.signal > i::after {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+  opacity: 0;
+  transition: opacity 0.36s ease-out;
+}
+.signal > i:is(:nth-child(1), :nth-last-child(1)) {
+  height: calc(var(--px) * 28);
+}
+.signal > i:is(:nth-child(2), :nth-last-child(2)) {
+  height: calc(var(--px) * 18);
+}
+.signal > i:is(:nth-child(3), :nth-last-child(3)) {
+  height: calc(var(--px) * 9);
+}
+.signal[data-frame="1"] > i:is(:nth-child(3), :nth-last-child(3))::after,
+.signal[data-frame="2"] > i:is(:nth-child(2), :nth-last-child(2))::after,
+.signal[data-frame="3"] > i:is(:nth-child(1), :nth-last-child(1))::after {
+  opacity: 1;
+}
+
+/* ---------- 没有文字的按钮，鼠标停一下显示名字 ---------- */
+@media (hover: hover) {
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    z-index: 5;
+    bottom: calc(100% + 14px);
+    left: 50%;
+    padding: 2px 10px;
+    background: var(--color-text);
+    color: var(--color-ground);
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(-50%);
+  }
+  [data-tip]:hover::after {
+    opacity: 1;
+    transition: opacity 0.12s 0.4s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

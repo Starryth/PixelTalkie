@@ -1,0 +1,9 @@
+# 统一用 LF：换成 CRLF 后，tools/ 里的 bash 脚本会运行不了
+* text=auto eol=lf
+使用说明.txt text eol=crlf
+docs/PixelTalkie-Server-Linux/使用说明.txt text eol=lf
+*.bin binary
+*.wasm binary
+*.woff2 binary
+*.ico binary
+*.png binary

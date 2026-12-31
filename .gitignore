@@ -1,0 +1,19 @@
+node_modules/
+dist/
+release/
+core/target/
+server/target/
+src-tauri/target/
+src-tauri/target-arm64/
+tools/llvm-mingw-*/
+tools/arm64-bin/
+tools/zig-*/
+src-tauri/gen/
+*.log
+__pycache__/
+
+# 服务端运行时生成的，里面有密码和私钥
+pixeltalkie-server.json
+contact-server.json
+web-cert.der
+web-key.der

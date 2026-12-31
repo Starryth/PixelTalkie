@@ -1,0 +1,22 @@
+[package]
+name = "pixeltalkie-core"
+version = "0.9.6"
+description = "The parts shared by the PixelTalkie app and its server: rooms and the web page"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+hmac = "0.12"
+sha2 = "0.10"
+pbkdf2 = "0.12"
+rand = "0.9"
+hex = "0.4"
+log = "0.4"
+time = { version = "0.3", features = ["local-offset"] }

@@ -1,0 +1,54 @@
+PixelTalkie 服务端使用说明（Linux）
+
+它是一个一直开着的房间。大家都连到这里，不用装组网软件。
+需要 64 位 x86 的 Linux 服务器，有公网 IPv4。Debian、Ubuntu 等带 systemd 的系统都可以，不用另装别的东西。
+在 Debian 13 上测试过。
+
+安装
+1. 在自己的电脑上打开 PowerShell，进入压缩包所在的文件夹，把它传到服务器上：
+     scp PixelTalkie-Server-0.9.6-linux.tar.gz root@服务器IP:
+   有的云服务器不用 root 登录，把 root 换成控制台上写的用户名，例如 ubuntu。
+2. 登录服务器，解压并安装：
+     ssh root@服务器IP
+     tar xzf PixelTalkie-Server-0.9.6-linux.tar.gz
+     cd PixelTalkie-Server
+     sudo sh install.sh
+   装好后会显示房间名、随机密码和端口，以后开机自动运行。
+3. 在云服务器控制台的“安全组”或“防火墙”里放行：
+     TCP 47800
+     UDP 47800
+     UDP 47801
+   能进房间但听不到声音，是 UDP 47800 没放行；看不到共享，是 UDP 47801 没放行。
+   服务器里另外开着 ufw 或 firewalld 的话，安装时会提示要运行的命令。
+4. 把公网 IP 和密码发给朋友。朋友在软件大厅选“服务器”，填进去点“连接”。
+   不装软件的朋友，用浏览器打开 https://服务器IP:47800 ，浏览器警告证书时点“高级”再继续访问。
+
+改房间名、密码或端口
+     sudo nano /var/lib/pixeltalkie-server/pixeltalkie-server.json
+     sudo systemctl restart pixeltalkie-server
+   密码至少 6 个字。id 那一行不要改。改了端口要放行新的号码，共享画面用的端口是它加 1。
+   端口不能小于 1024。
+
+常用命令
+     sudo cat /var/lib/pixeltalkie-server/pixeltalkie-server.json     看密码
+     systemctl status pixeltalkie-server                          看有没有在运行
+     sudo tail /var/lib/pixeltalkie-server/pixeltalkie-server.log     看日志
+     sudo systemctl stop pixeltalkie-server                       停止
+     sudo systemctl start pixeltalkie-server                      启动
+   日志里没有昵称、房间名和密码，IP 地址只留前半段。
+
+更新
+   把新的压缩包传上去，按第 2 步再装一次。密码和证书会保留，房间会断开几秒，大家自动连回来。
+
+卸载
+     sudo sh install.sh remove
+   密码和证书留在 /var/lib/pixeltalkie-server 和 /var/lib/private/pixeltalkie-server，不要的话自己删掉。
+
+不想装成系统服务
+     ./pixeltalkie-server ./data
+   直接在当前窗口里运行，配置放在 data 文件夹，按 Ctrl+C 停止。
+
+流量
+  一个人共享 1080p 30 帧（推荐码率 6.5 Mbps）、三个人看，服务器上传大约 21 Mbps。只说话不到 2 Mbps。
+  每多一个人看，多约 7 Mbps。最多 16 人在线，15 个人看一个共享时约 100 Mbps。
+  按流量计费的云服务器要留意。
