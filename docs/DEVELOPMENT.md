@@ -17,7 +17,7 @@ Rust 要用较新的稳定版，1.101 确认可用：编译设置里的 `trim-pa
 
 ARM64 版用 `npm run build` 和 `bash tools/arm64.sh`（在 Git Bash 里运行）生成，结果在 `src-tauri/target-arm64/`。需要先运行 `rustup target add aarch64-pc-windows-gnullvm`，再把 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) 的 `ucrt-x86_64` 压缩包解压到 `tools/`。
 
-程序都编译好以后，运行 `python tools/pack.py`，在 `release/` 里生成给朋友用的压缩包。只打其中一个就写上名字，例如 `python tools/pack.py linux`。增减或升级依赖后，运行 `node tools/licenses.mjs` 更新许可清单。
+程序都编译好以后，运行 `python tools/pack.py`，在 `release/版本号/` 里生成要发布的文件：Windows 各一个 exe，Linux 一个压缩包。只要其中一个就写上名字，例如 `python tools/pack.py linux`。发布时把这几个文件原样放到发布页上，名字不要改，README 里的下载链接靠它们。增减或升级依赖后，运行 `node tools/licenses.mjs` 更新许可清单。
 
 | 位置 | 内容 |
 | --- | --- |
@@ -42,7 +42,8 @@ ARM64 版用 `npm run build` 和 `bash tools/arm64.sh`（在 Git Bash 里运行�
 | `src/lib/lang.ts`、`en.ts` | 切换语言。代码里直接写中文，英文在 `en.ts` 里按中文原句查 |
 | `src/ui/` | 界面。头像的图样在 `faces.ts`，照着里面的格式写 14 行字就能加一个；图标在 `icons.tsx` |
 | `src/lib/pixel.ts` | 按显示器缩放比例算出字号和边框，保证每个像素点都对齐屏幕 |
-| `docs/` | 文档；`docs/PixelTalkie*` 是压缩包里附带的使用说明和 Linux 版的安装脚本，`docs/images` 是 README 里的图 |
+| `server/linux/` | Linux 版的安装脚本和系统服务配置 |
+| `docs/` | 文档，`docs/images` 是 README 里的图 |
 
 ## 界面文字
 

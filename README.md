@@ -35,7 +35,7 @@
 
 **PixelTalkie** 是一款 MIT 开源的 Windows 语音软件，用来和几个朋友边打游戏边说话、聊天、共享屏幕。它没有账号，也没有中心服务器：大家在同一个**局域网或虚拟局域网**里就能直接互连，也可以把服务端部署到**自己的服务器**上。一个房间最多 16 人。
 
-> **🎮 只想马上和朋友说上话？** 每人[下载](#下载)解压后运行 `pixeltalkie.exe`，连到同一个局域网，或者用同一款组网软件加入同一个网络。然后一个人点“创建并进入”，其他人在“附近的房间”里点“加入”。
+> **🎮 只想马上和朋友说上话？** 每人[下载](#下载) `PixelTalkie.exe`，双击运行，连到同一个局域网，或者用同一款组网软件加入同一个网络。然后一个人点“创建并进入”，其他人在“附近的房间”里点“加入”。
 
 <p align="center">
   <img src="docs/images/watch-zh.png" width="100%" alt="PixelTalkie 深色界面：五个人在房间里，正在看其中一人共享的游戏画面">
@@ -70,10 +70,10 @@
 
 | 平台 | 用途 | 下载 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **Windows (`x64`)** | 软件 | [`PixelTalkie-0.9.6.zip`](../../releases/download/v0.9.6/PixelTalkie-0.9.6.zip) | 大多数电脑选这个，解压后运行 `pixeltalkie.exe` |
-| **Windows (`arm64`)** | 软件 | [`PixelTalkie-0.9.6-arm64.zip`](../../releases/download/v0.9.6/PixelTalkie-0.9.6-arm64.zip) | 高通骁龙这类 ARM 电脑用 |
-| **Windows (`x64`)** | 服务端 | [`PixelTalkie-Server-0.9.6.zip`](../../releases/download/v0.9.6/PixelTalkie-Server-0.9.6.zip) | 解压后运行 `pixeltalkie-server.exe`，窗口里会显示密码 |
-| **Linux (`x86_64`)** | 服务端 | [`PixelTalkie-Server-0.9.6-linux.tar.gz`](../../releases/download/v0.9.6/PixelTalkie-Server-0.9.6-linux.tar.gz) | 需要 systemd，一条命令安装，开机自动运行 |
+| **Windows (`x64`)** | 软件 | [`PixelTalkie.exe`](../../releases/latest/download/PixelTalkie.exe) | 大多数电脑选这个，下载后双击就能用 |
+| **Windows (`arm64`)** | 软件 | [`PixelTalkie-arm64.exe`](../../releases/latest/download/PixelTalkie-arm64.exe) | 高通骁龙这类 ARM 电脑用 |
+| **Windows (`x64`)** | 服务端 | [`PixelTalkie-Server.exe`](../../releases/latest/download/PixelTalkie-Server.exe) | 下载后双击运行，窗口里会显示密码 |
+| **Linux (`x86_64`)** | 服务端 | [`PixelTalkie-Server-linux.tar.gz`](../../releases/latest/download/PixelTalkie-Server-linux.tar.gz) | 需要 systemd，一条命令安装，开机自动运行 |
 
 > **第一次运行时**，Windows 可能提示“已保护你的电脑”，因为程序没有购买代码签名。确认是从这里下载的，再点“更多信息”里的“仍要运行”。界面需要系统里的 WebView2（Windows 11 自带）；共享屏幕需要支持 H.264 硬件编码的 NVIDIA、AMD、Intel 或高通显卡。
 
@@ -122,12 +122,12 @@ ARM64 版、Linux 版和打包的方法见[开发文档](docs/DEVELOPMENT.md)。
 
 服务端是一个一直开着的房间，放在有公网 IPv4 的电脑或云服务器上。朋友在大厅选“服务器”，填地址和密码就能进，共享的人也只需要上传一份画面。
 
-**Windows**：解压后运行 `pixeltalkie-server.exe`，窗口开着，服务器就开着。
+**Windows**：运行 `PixelTalkie-Server.exe`，窗口开着，服务器就开着。
 
 **Linux**：
 
 ```bash
-tar xzf PixelTalkie-Server-0.9.6-linux.tar.gz
+tar xzf PixelTalkie-Server-linux.tar.gz
 cd PixelTalkie-Server
 sudo sh install.sh      # 装好后显示随机密码；再运行一次新版的就是更新
 ```

@@ -23,7 +23,7 @@
 
 ## 在 Windows 上运行
 
-1. 解压 `PixelTalkie-Server-0.9.6.zip`，运行 `pixeltalkie-server.exe`。窗口开着，服务器就开着。
+1. [下载](../README.md#下载) `PixelTalkie-Server.exe`，放进一个单独的文件夹再运行，因为配置会生成在它旁边。窗口开着，服务器就开着。
 2. 第一次运行会在旁边生成 `pixeltalkie-server.json`，里面是房间名、随机密码和端口。窗口里也会显示。想改就改这个文件，再重新运行。其中的 `id` 不要改。
    `language` 是服务端窗口里的文字：`zh` 中文，`en` 英文。朋友看到的界面由各自的软件决定，和它无关。
 3. 放行上面的三个端口。Windows 防火墙询问时点允许；Windows Server 可能不询问，要自己在防火墙里添加。
@@ -31,21 +31,33 @@
 
 不装软件的话，用浏览器打开 `https://服务器地址:47800`，证书警告照样点“高级”再继续访问。
 
+旁边的 `web-cert.der` 和 `web-key.der` 是自动生成的加密证书。不要发给别人，也不要删，否则浏览器会重新警告。更新时用新的 exe 覆盖旧的，其他文件不动，密码就不变；从 0.9.5 以前更新的话，把旧的 `contact-server.exe` 删掉，配置会自动沿用。
+
 ## 在 Linux 上运行
 
 需要 64 位 x86 的服务器，系统带 systemd（Debian、Ubuntu 等）。不用另装别的东西。
 
 ```bash
-tar xzf PixelTalkie-Server-0.9.6-linux.tar.gz
+curl -LO https://github.com/Starryth/PixelTalkie/releases/latest/download/PixelTalkie-Server-linux.tar.gz
+tar xzf PixelTalkie-Server-linux.tar.gz
 cd PixelTalkie-Server
 sudo sh install.sh
 ```
 
-装好后会显示随机密码和要放行的端口，以后开机自动运行。再装一次就是更新，密码会保留；`sudo sh install.sh remove` 是卸载。
-配置、证书和日志在 `/var/lib/pixeltalkie-server`，改完配置运行 `sudo systemctl restart pixeltalkie-server`。
-不想装成系统服务的话，直接运行 `./pixeltalkie-server 配置文件夹`。
+装好后会显示随机密码和要放行的端口，以后开机自动运行。服务器连不上 GitHub 的话，先在自己的电脑上下载，再在 PowerShell 里传过去：`scp PixelTalkie-Server-linux.tar.gz 用户名@服务器IP:`。
 
-在 Debian 13 的虚拟机里测试过：安装、重启、语音、聊天、共享画面和浏览器加入都正常。虚拟机太慢，所以大流量的共享还没有在真实的 Linux 服务器上测过。
+| 要做什么 | 命令 |
+| :--- | :--- |
+| 看密码 | `sudo cat /var/lib/pixeltalkie-server/pixeltalkie-server.json` |
+| 改房间名、密码或端口 | `sudo nano /var/lib/pixeltalkie-server/pixeltalkie-server.json`，再运行 `sudo systemctl restart pixeltalkie-server` |
+| 看有没有在运行 | `systemctl status pixeltalkie-server` |
+| 看日志 | `sudo tail /var/lib/pixeltalkie-server/pixeltalkie-server.log` |
+| 停止、启动 | `sudo systemctl stop pixeltalkie-server`、`sudo systemctl start pixeltalkie-server` |
+| 更新 | 下载新的压缩包，照上面再装一次，密码会保留 |
+| 卸载 | `sudo sh install.sh remove`，配置和密码会留下 |
+
+密码至少 6 个字，`id` 那一行不要改，端口不能小于 1024。改了端口要放行新的号码，共享画面用的端口是它加 1。
+不想装成系统服务的话，直接运行 `./pixeltalkie-server 配置文件夹`，按 Ctrl+C 停止。
 
 ## 流量
 

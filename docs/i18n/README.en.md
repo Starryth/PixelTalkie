@@ -35,7 +35,7 @@
 
 **PixelTalkie** is an MIT-licensed Windows voice app for talking, chatting and sharing your screen while you play with a few friends. It has no accounts and no central server: friends on the same **local or virtual network** connect to each other directly, or you can deploy the server on **a machine of your own**. A room holds up to 16 people.
 
-> **🎮 Just want to start talking?** Everyone [downloads](#downloads) and unzips the app, runs `pixeltalkie.exe`, and joins the same local network, or the same network in a VPN app of your choice. One person clicks “Create and enter”. Everyone else clicks “Join” under “Nearby rooms”.
+> **🎮 Just want to start talking?** Everyone [downloads](#downloads) and runs `PixelTalkie.exe`, and joins the same local network, or the same network in a VPN app of your choice. One person clicks “Create and enter”. Everyone else clicks “Join” under “Nearby rooms”.
 
 <p align="center">
   <img src="../images/watch-en.png" width="100%" alt="PixelTalkie in dark mode: five people in a room, watching a game that one of them is sharing">
@@ -70,10 +70,10 @@ The current version is `v0.9.6`. All files are on [Releases](../../../../release
 
 | Platform | What it is | Download | Notes |
 | :--- | :--- | :--- | :--- |
-| **Windows (`x64`)** | App | [`PixelTalkie-0.9.6.zip`](../../../../releases/download/v0.9.6/PixelTalkie-0.9.6.zip) | The right one for most computers. Unzip and run `pixeltalkie.exe` |
-| **Windows (`arm64`)** | App | [`PixelTalkie-0.9.6-arm64.zip`](../../../../releases/download/v0.9.6/PixelTalkie-0.9.6-arm64.zip) | For ARM computers such as Snapdragon laptops |
-| **Windows (`x64`)** | Server | [`PixelTalkie-Server-0.9.6.zip`](../../../../releases/download/v0.9.6/PixelTalkie-Server-0.9.6.zip) | Unzip and run `pixeltalkie-server.exe`. The password is shown in its window |
-| **Linux (`x86_64`)** | Server | [`PixelTalkie-Server-0.9.6-linux.tar.gz`](../../../../releases/download/v0.9.6/PixelTalkie-Server-0.9.6-linux.tar.gz) | Needs systemd. One command installs it, and it starts with the system |
+| **Windows (`x64`)** | App | [`PixelTalkie.exe`](../../../../releases/latest/download/PixelTalkie.exe) | The right one for most computers. Download it and double-click |
+| **Windows (`arm64`)** | App | [`PixelTalkie-arm64.exe`](../../../../releases/latest/download/PixelTalkie-arm64.exe) | For ARM computers such as Snapdragon laptops |
+| **Windows (`x64`)** | Server | [`PixelTalkie-Server.exe`](../../../../releases/latest/download/PixelTalkie-Server.exe) | Double-click to run. The password is shown in its window |
+| **Linux (`x86_64`)** | Server | [`PixelTalkie-Server-linux.tar.gz`](../../../../releases/latest/download/PixelTalkie-Server-linux.tar.gz) | Needs systemd. One command installs it, and it starts with the system |
 
 > **The first time you run it**, Windows may say “Windows protected your PC”, because the program is not code-signed. Make sure you downloaded it from here, then choose “More info” and “Run anyway”. The interface uses WebView2, which comes with Windows 11. Screen sharing needs an NVIDIA, AMD, Intel or Qualcomm graphics card with hardware H.264 encoding.
 
@@ -122,12 +122,12 @@ The app fills in a recommended bitrate once you pick a resolution and frame rate
 
 The server is a room that is always open. Run it on a computer or cloud server with a public IPv4 address. Friends choose “Server” in the lobby and enter the address and password, and whoever shares a screen only uploads one copy.
 
-**Windows**: Unzip and run `pixeltalkie-server.exe`. The server runs as long as its window is open.
+**Windows**: Run `PixelTalkie-Server.exe`. The server runs as long as its window is open.
 
 **Linux**:
 
 ```bash
-tar xzf PixelTalkie-Server-0.9.6-linux.tar.gz
+tar xzf PixelTalkie-Server-linux.tar.gz
 cd PixelTalkie-Server
 sudo sh install.sh      # Shows a random password. Run it again from a newer package to update
 ```
