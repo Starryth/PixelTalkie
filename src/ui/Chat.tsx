@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { lang, t } from "../lib/lang";
 import { errorText, native } from "../lib/native";
-import { markRead, notify, sendChat, view, type ChatItem } from "../lib/session";
+import { faceIn, markRead, notify, sendChat, view, type ChatItem } from "../lib/session";
 import { settings } from "../lib/settings";
 import { useStore } from "../lib/store";
 import { Avatar, Dialog } from "./controls";
@@ -30,10 +30,15 @@ export function Chat() {
     window.addEventListener("focus", markRead);
     return () => window.removeEventListener("focus", markRead);
   }, [chatOpen]);
-  useLayoutEffect(() => {
-    // 正在往上翻旧消息时不要跳到底部
-    if (pinned.current) list.current?.scrollTo(0, list.current.scrollHeight);
-  }, [chat]);
+  // 正在往上翻旧消息时不要跳到底部
+  const stick = () => pinned.current && list.current?.scrollTo(0, list.current.scrollHeight);
+  useLayoutEffect(() => void stick(), [chat]);
+  // 字打多了输入框会变高，消息区就矮了一截，最后一条不能被挡住
+  useEffect(() => {
+    const watch = new ResizeObserver(stick);
+    watch.observe(list.current!);
+    return () => watch.disconnect();
+  }, []);
 
   const send = () => {
     if (!text.trim()) return;
@@ -85,7 +90,7 @@ export function Chat() {
           </li>
         )}
         {chat.map((c, i) => (
-          <Message key={c.mid} item={c} avatar={c.from === selfId || c.name === selfName ? avatar : faces[c.name]} mine={c.from === selfId} fresh={c.at >= opened.current - 1000} grouped={i > 0 && chat[i - 1].from === c.from && c.at - chat[i - 1].at < GROUP_GAP} onZoom={setZoomed} />
+          <Message key={c.mid} item={c} avatar={c.from === selfId || c.name === selfName ? avatar : faceIn(faces, c.name)} mine={c.from === selfId} fresh={c.at >= opened.current - 1000} grouped={i > 0 && chat[i - 1].from === c.from && c.at - chat[i - 1].at < GROUP_GAP} onZoom={setZoomed} onGrow={stick} />
         ))}
       </ol>
       <form
@@ -142,7 +147,8 @@ export function Chat() {
   );
 }
 
-function Message({ item: c, avatar, mine, fresh, grouped, onZoom }: { item: ChatItem; avatar?: string; mine: boolean; fresh: boolean; grouped: boolean; onZoom(url: string): void }) {
+type MessageProps = { item: ChatItem; avatar?: string; mine: boolean; fresh: boolean; grouped: boolean; onZoom(url: string): void; /** 图片要加载完才知道多高 */ onGrow(): void };
+function Message({ item: c, avatar, mine, fresh, grouped, onZoom, onGrow }: MessageProps) {
   const time = new Date(c.at).toLocaleTimeString(lang() === "zh" ? "zh-CN" : "en-GB", { hour: "2-digit", minute: "2-digit" });
   return (
     <li className={`flex flex-col ${mine ? "items-end pl-6" : "items-start pr-6"} ${grouped ? "mt-2" : "mt-4"} ${fresh ? "rise" : ""} ${c.pending ? "opacity-55" : ""}`} title={c.pending ? t("等待发送") : undefined}>
@@ -156,7 +162,7 @@ function Message({ item: c, avatar, mine, fresh, grouped, onZoom }: { item: Chat
       {c.text && <p className={`mx-1 max-w-[calc(100%-8px)] px-3 py-1.5 break-words whitespace-pre-wrap ${mine ? "bg-accent text-ink" : "bg-well"}`}>{linkify(c.text.replace(DROPPED, t("[较早的图片]")))}</p>}
       {c.image && (
         <button className="mx-1 block max-w-[calc(100%-8px)]" aria-label={t("放大图片")} onClick={() => onZoom(c.image!)}>
-          <img src={c.image} alt={t("{name}发的图片", { name: c.name })} className="max-h-56 max-w-full object-contain" />
+          <img src={c.image} alt={t("{name}发的图片", { name: c.name })} className="max-h-56 max-w-full object-contain" onLoad={onGrow} />
         </button>
       )}
     </li>

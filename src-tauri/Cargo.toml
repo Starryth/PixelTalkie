@@ -1,6 +1,6 @@
 [package]
 name = "pixeltalkie"
-version = "0.9.6"
+version = "0.9.7"
 description = "Voice rooms and screen sharing over a virtual LAN"
 edition = "2021"
 license = "MIT"

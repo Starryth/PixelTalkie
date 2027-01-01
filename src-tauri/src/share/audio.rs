@@ -3,7 +3,7 @@
 
 use std::{
     collections::VecDeque,
-    sync::Arc,
+    sync::{mpsc::SyncSender, Arc},
     time::{Duration, Instant},
 };
 
@@ -51,6 +51,7 @@ impl Drop for Opus {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum Scope {
     /// 只录这个程序
     Only(u32),
@@ -58,7 +59,31 @@ pub enum Scope {
     Except(u32),
 }
 
-pub fn run(control: Arc<Control>, scope: Scope, start: Instant, tx: broadcast::Sender<AudioFrame>) -> Result<(), String> {
+/// 一直录到共享结束。ready 里告诉对方录不录得到；中途断了就隔一会儿重新开始。
+pub fn keep_running(control: &Control, scope: Scope, start: Instant, tx: &broadcast::Sender<AudioFrame>, ready: SyncSender<bool>) {
+    let mut ready = Some(ready);
+    // 已经发到第几个采样。重新开始时不能往回走
+    let mut next = 0;
+    while !control.stopped() {
+        let Err(e) = run(control, scope, start, tx, &mut ready, &mut next) else { return };
+        log::warn!("{e}");
+        if let Some(r) = ready.take() {
+            // 一开始就录不到，多半是系统太旧
+            let _ = r.send(false);
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn run(
+    control: &Control,
+    scope: Scope,
+    start: Instant,
+    tx: &broadcast::Sender<AudioFrame>,
+    ready: &mut Option<SyncSender<bool>>,
+    next: &mut u64,
+) -> Result<(), String> {
     let fail = |e: wasapi::WasapiError| format!("无法录制电脑声音：{e}");
     super::init_thread();
     let (pid, only_this) = match scope {
@@ -74,18 +99,19 @@ pub fn run(control: Arc<Control>, scope: Scope, start: Instant, tx: broadcast::S
     let capture = client.get_audiocaptureclient().map_err(fail)?;
     let mut opus = Opus::new()?;
     client.start_stream().map_err(fail)?;
+    if let Some(r) = ready.take() {
+        let _ = r.send(true);
+    }
 
     let begin = Instant::now();
-    let offset = (begin - start).as_micros() as u64 * RATE as u64 / 1_000_000;
+    let offset = ((begin - start).as_micros() as u64 * RATE as u64 / 1_000_000).max(*next);
     let mut raw: VecDeque<u8> = VecDeque::new();
     let mut pcm: Vec<f32> = Vec::with_capacity(FRAME * CHANNELS * 4);
     let mut sent = 0u64;
     while !control.stopped() {
         let _ = event.wait_for_event(20);
-        while let Ok(Some(n)) = capture.get_next_packet_size() {
-            if n == 0 || capture.read_from_device_to_deque(&mut raw).is_err() {
-                break;
-            }
+        while capture.get_next_packet_size().map_err(fail)?.is_some_and(|n| n > 0) {
+            capture.read_from_device_to_deque(&mut raw).map_err(fail)?;
         }
         let bytes = raw.make_contiguous();
         let whole = bytes.len() / 4 * 4;
@@ -109,6 +135,7 @@ pub fn run(control: Arc<Control>, scope: Scope, start: Instant, tx: broadcast::S
             }
             pcm.drain(..FRAME * CHANNELS);
             sent += FRAME as u64;
+            *next = offset + sent;
         }
     }
     let _ = client.stop_stream();

@@ -5,6 +5,7 @@ mod media;
 mod turn;
 
 use std::{
+    borrow::Cow,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, Weak},
@@ -20,7 +21,6 @@ use include_dir::{include_dir, Dir};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tokio::{net::UdpSocket, sync::mpsc};
 use turn::Turn;
 
@@ -108,7 +108,16 @@ fn load(dir: &Path, l: Language) -> Result<Config, String> {
     let file = dir.join(CONFIG);
     match std::fs::read_to_string(&file) {
         Ok(text) => {
-            let c = parse(&text).map_err(|e| say!(l, "{} 写得不对：{e}", "{} is not valid: {e}", file.display()))?;
+            // 不能照搬它报的错：里面会带上写错的内容，而那可能就是密码，这句话要写进日志
+            let c = parse(&text).map_err(|e| {
+                say!(
+                    l,
+                    "{} 第 {} 行附近写得不对。每一项都要有，文字和密码要放在英文双引号里",
+                    "{} is not valid near line {}. Every item must be there, and text and passwords need double quotes",
+                    file.display(),
+                    e.line()
+                )
+            })?;
             if c.password.chars().count() < 6 {
                 return Err(say!(
                     l,
@@ -234,7 +243,7 @@ fn keep_private() {
 #[cfg(not(unix))]
 fn keep_private() {}
 
-fn page(path: &str) -> Option<(Vec<u8>, String)> {
+fn page(path: &str) -> Option<(Cow<'static, [u8]>, String)> {
     let mime = match path.rsplit('.').next()? {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript",
@@ -244,7 +253,7 @@ fn page(path: &str) -> Option<(Vec<u8>, String)> {
         "woff2" => "font/woff2",
         _ => "application/octet-stream",
     };
-    PAGES.get_file(path).map(|f| (f.contents().to_vec(), mime.to_string()))
+    PAGES.get_file(path).map(|f| (f.contents().into(), mime.to_string()))
 }
 
 async fn run(dir: &Path, l: Language) -> Result<(), String> {
@@ -260,9 +269,8 @@ async fn run(dir: &Path, l: Language) -> Result<(), String> {
     let video_port = config.port.checked_add(1).ok_or_else(|| say!(l, "端口太大了", "The port number is too large"))?;
     let (voice, video) = (bind((config.listen, config.port).into(), l)?, bind((config.listen, video_port).into(), l)?);
 
-    let secret = Sha256::digest(format!("turn/{}/{}", config.id, config.password)).into();
     let (tx, rx) = mpsc::unbounded_channel();
-    let switch = Arc::new(Switch { turn: Mutex::new(Turn::new(secret)), media: tx, port: config.port, language: l, room: OnceLock::new() });
+    let switch = Arc::new(Switch { turn: Mutex::new(Turn::new(certificate.secret)), media: tx, port: config.port, language: l, room: OnceLock::new() });
     let setup = Setup {
         name: config.name.clone(),
         password: config.password.clone(),
@@ -360,6 +368,12 @@ mod tests {
         // 0.9.5 之前的配置没有这一项
         let old = r#"{"name":"房间","password":"abcdef","port":47800,"listen":"0.0.0.0","id":"00"}"#;
         assert!(parse(old).unwrap().language == Language::Zh);
+        // 密码忘了加引号：要说清楚，但不能把它写出来
+        std::fs::write(dir.join(CONFIG), old.replace("\"abcdef\"", "20261231")).unwrap();
+        for l in [Language::Zh, Language::En] {
+            let error = load(&dir, l).err().unwrap();
+            assert!(error.contains(CONFIG) && !error.contains("20261231"), "{error}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

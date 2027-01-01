@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { say, t } from "../lib/lang";
-import { leave, notify, setMicGain, setVolume, startWatching, stopShare, toggleDeafen, toggleMute, view, type Member } from "../lib/session";
+import { leave, notify, setMicGain, setVolume, startWatching, stopShare, toggleDeafen, toggleMute, view, volumeOf, type Member } from "../lib/session";
 import { DEFAULT_PORT, isNative } from "../lib/native";
 import { settings } from "../lib/settings";
 import { useStore } from "../lib/store";
@@ -14,7 +14,7 @@ import { keyLabel } from "./KeyButton";
 import { useGlide, useLeave } from "./motion";
 import { SettingsDialog } from "./SettingsDialog";
 import { SourceDialog } from "./SourceDialog";
-import { Shares, Wall } from "./Stage";
+import { Shares, SlowHint, Wall } from "./Stage";
 
 /** 观看共享时，手停下这么久就把按钮收起来 */
 const IDLE = 2500;
@@ -69,7 +69,7 @@ export function Room() {
           <p className="text-dim">{t("{n} 人在线", { n: v.members.length + 1 })}</p>
         </header>
 
-        {!theater && <Shares />}
+        {theater ? <SlowHint /> : <Shares />}
 
         <ul ref={list} className="roster" data-crowd={crowd} style={{ "--cols": cols } as CSSProperties}>
           <Person
@@ -86,7 +86,7 @@ export function Room() {
             slider={!v.micError && <Volume label={t("麦克风音量")} value={s.micGain} onChange={setMicGain} />}
           />
           {v.members.map((m) => (
-            <MemberRow key={m.id} member={m} volume={s.volumes[m.name] ?? 100} quality={v.quality[m.id]} watching={v.watching.some((w) => w.owner === m.id)} />
+            <MemberRow key={m.id} member={m} volume={volumeOf(m.name)} quality={v.quality[m.id]} watching={v.watching.some((w) => w.owner === m.id)} />
           ))}
           {Array.from({ length: Math.max(0, SEATS - 1 - v.members.length) }, (_, i) => (
             <li key={`seat${i}`} aria-hidden className="card empty">
@@ -117,7 +117,7 @@ export function Room() {
 
       <footer className="dock box">
         {isNative && (
-          <button className={`cmd main ${v.sharing ? "!bg-red-fill" : ""}`} onClick={v.sharing ? stopShare : () => setDialog("source")}>
+          <button className={`cmd main ${v.sharing ? "!bg-red-fill" : ""}`} aria-label={t(v.sharing ? "停止共享" : "共享屏幕")} title={t(v.sharing ? "停止共享" : "共享屏幕")} onClick={v.sharing ? stopShare : () => setDialog("source")}>
             <Screen off={!!v.sharing} />
             <span className="word">{t(v.sharing ? "停止共享" : "共享屏幕")}</span>
           </button>
@@ -140,7 +140,7 @@ export function Room() {
           {v.movedTo ? (
             <>
               {t("房主换人了，")}
-              <a className="text-gold underline" href={v.movedTo}>
+              <a className="text-gold underline" href={v.movedTo + (v.muted ? "&muted=1" : "")}>
                 {t("点这里继续")}
               </a>
               {t("。浏览器再次警告时照样放行。")}

@@ -13,7 +13,7 @@ export function TitleBar() {
     { name: t("关闭窗口"), bad: true, icon: <Close />, act: () => w.close() },
   ];
   return (
-    <header className="flex h-9 shrink-0 items-stretch border-b-(length:--px) border-text bg-panel">
+    <header data-titlebar className="flex h-9 shrink-0 items-stretch border-b-(length:--px) border-text bg-panel">
       <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2 pl-3">
         <Wave />
         <span className="pointer-events-none">PixelTalkie</span>

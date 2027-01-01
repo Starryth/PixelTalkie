@@ -29,6 +29,8 @@ type Peer = {
   /** 由编号较大的一方发起连接，避免两边同时发起 */
   caller: boolean;
   gain: GainNode;
+  /** 百分比 */
+  volume: number;
   meter: AnalyserNode;
   element: HTMLAudioElement;
   control: RTCDataChannel;
@@ -63,6 +65,13 @@ function preferRedundant(pc: RTCPeerConnection) {
   for (const t of pc.getTransceivers()) t.setCodecPreferences?.([...red, ...codecs.filter((c) => !red.includes(c))]);
 }
 
+/** 这个设备现在在不在。 */
+export const present = (kind: MediaDeviceKind, id: string) =>
+  navigator.mediaDevices.enumerateDevices().then(
+    (all) => all.some((d) => d.kind === kind && d.deviceId === id),
+    () => false,
+  );
+
 export class Voice {
   onLink: (id: number, state: LinkState) => void = () => {};
   onControl: (id: number, msg: Control) => void = () => {};
@@ -78,6 +87,10 @@ export class Voice {
     renderSizeHint: 480,
   } as AudioContextOptions);
   /** 麦克风接到这里。处理链装不上时，由它自己调音量 */
+  /** 正被别的程序占着之类的，过一会儿可能就好 */
+  micBusy = false;
+  /** 选的麦克风不在，暂时用着系统默认的 */
+  micAstray = false;
   private entry = this.ctx.createGain();
   private chain: AudioWorkletNode | null = null;
   private gate = this.ctx.createGain();
@@ -106,10 +119,13 @@ export class Voice {
     this.entry.connect(this.micMeter);
     this.entry.connect(this.gate).connect(this.uplink);
     this.monitor.gain.value = 0;
-    this.gate.connect(this.monitor).connect(this.ctx.destination);
+    // 从闸门前面接，静音时、没按住说话键时也能试听
+    this.entry.connect(this.monitor).connect(this.ctx.destination);
     this.master.connect(this.ctx.destination);
     this.wake();
     document.addEventListener("pointerdown", this.wake);
+    // 声卡重置时浏览器会让它停下来，稍等一下再接着放
+    this.ctx.addEventListener("statechange", () => setTimeout(this.wake, 500));
   }
 
   /** 浏览器会暂停没有经过点击的声音，每次点击都顺便恢复一下。 */
@@ -123,7 +139,7 @@ export class Voice {
     return a;
   }
 
-  /** 装上处理链；装不上时退回直通，由浏览器自带的降噪和自动音量顶上。 */
+  /** 装上处理链；装不上时退回直通，由浏览器自带的降噪顶上。 */
   async prepare() {
     try {
       await this.ctx.audioWorklet.addModule("/voice.js");
@@ -137,6 +153,7 @@ export class Voice {
       this.entry.disconnect();
       this.entry.connect(chain);
       chain.connect(this.gate, 0);
+      chain.connect(this.monitor, 0);
       chain.connect(this.micMeter, 1);
       this.chain = chain;
       // 音量交给处理链调，这里恢复原样（之前可能已经安排了渐变，要先取消）
@@ -148,7 +165,7 @@ export class Voice {
     }
   }
 
-  private tune(set: Partial<{ active: boolean; denoise: boolean; enhance: boolean; level: boolean; gain: number; threshold: number | null }>) {
+  private tune(set: Partial<{ active: boolean; denoise: boolean; enhance: boolean; gain: number; threshold: number | null }>) {
     this.chain?.port.postMessage(set);
   }
 
@@ -157,14 +174,9 @@ export class Voice {
     this.tune({ threshold: level === null ? null : toDb(level) });
   }
 
-  /** 人声增强和自动音量，随时可以切换，不用重新打开麦克风。 */
-  setPolish(enhance: boolean, level: boolean) {
-    this.tune({ enhance, level });
-  }
-
-  /** 处理链装上了，自动音量由它负责。 */
-  get polished() {
-    return !!this.chain;
+  /** 人声增强，随时可以切换，不用重新打开麦克风。 */
+  setEnhance(enhance: boolean) {
+    this.tune({ enhance });
   }
 
   /** 试听：把要发出去的声音放给自己听。 */
@@ -247,8 +259,8 @@ export class Voice {
         channelCount: 1,
         echoCancellation: s.echoCancel,
         noiseSuppression: builtIn,
-        // 浏览器的自动音量在降噪之前，会把噪声一起放大，还会改动系统里的麦克风音量
-        autoGainControl: s.autoGain && !this.chain,
+        // 不写的话浏览器默认会开：它把噪声和旁人的声音一起放大，还会改动系统里的麦克风音量
+        autoGainControl: false,
       },
     });
     this.micNode?.disconnect();
@@ -256,17 +268,21 @@ export class Voice {
     this.mic?.getTracks().forEach((t) => t.stop());
     this.mic = null;
     let stream: MediaStream | null = null;
+    this.micBusy = this.micAstray = false;
     try {
       stream = await navigator.mediaDevices.getUserMedia(constraints(s.micId)).catch((e) => {
-        // 上次选的麦克风拔掉了，就用默认的
-        if (s.micId && (e.name === "OverconstrainedError" || e.name === "NotFoundError"))
+        // 上次选的麦克风拔掉了，就用默认的，等它回来再换回去
+        if (s.micId && (e.name === "OverconstrainedError" || e.name === "NotFoundError")) {
+          this.micAstray = true;
           return navigator.mediaDevices.getUserMedia(constraints());
+        }
         throw e;
       });
       this.micError = null;
     } catch (e) {
       const name = (e as DOMException).name;
       log.warn("麦克风打不开", e);
+      this.micBusy = name !== "NotFoundError" && name !== "NotAllowedError";
       this.micError =
         name === "NotFoundError"
           ? "没有找到麦克风"
@@ -320,12 +336,21 @@ export class Voice {
 
   setVolume(id: number, percent: number) {
     const p = this.peers.get(id);
-    if (p) this.ramp(p.gain, percent / 100);
+    if (!p) return;
+    p.volume = percent;
+    this.ramp(p.gain, percent / 100);
   }
 
+  /** 选的那个不在就用默认的。 */
   async setSpeaker(deviceId: string) {
-    const ctx = this.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> };
-    await ctx.setSinkId?.(deviceId).catch(() => ctx.setSinkId?.(""));
+    const ctx = this.ctx as AudioContext & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };
+    if (ctx.state === "closed" || ctx.sinkId === deviceId) return;
+    await ctx.setSinkId?.(deviceId).catch(() => ctx.setSinkId?.("").catch(() => {}));
+  }
+
+  /** 插拔设备以后看一下：选的那个被拔掉了就先用默认的，它回来了再换回去。 */
+  async checkSpeaker(deviceId: string) {
+    if (deviceId) await this.setSpeaker((await present("audiooutput", deviceId)) ? deviceId : "");
   }
 
   private ramp(node: GainNode, value: number) {
@@ -385,7 +410,7 @@ export class Voice {
     // 必须用 addTrack：addTransceiver 加的音轨不会和对方的邀请配对，被呼叫的一方就发不出声音
     const sender = pc.addTrack(this.uplink.stream.getAudioTracks()[0], this.uplink.stream);
     preferRedundant(pc);
-    const peer: Peer = { pc, sender, caller: this.selfId > id, gain, meter, element, control, received: 0, lost: 0, retry: 0, tries: 0, offer: 0, asked: null, queue: Promise.resolve() };
+    const peer: Peer = { pc, sender, caller: this.selfId > id, gain, volume, meter, element, control, received: 0, lost: 0, retry: 0, tries: 0, offer: 0, asked: null, queue: Promise.resolve() };
     this.peers.set(id, peer);
     if (!this.sending) void this.feed(peer);
     pc.ontrack = ({ track }) => {
@@ -462,8 +487,25 @@ export class Voice {
   }
 
   async signal(id: number, data: Numbered) {
-    const p = this.peers.get(id);
+    let p = this.peers.get(id);
     if (!p) return;
+    if (data.k === "offer" || data.k === "answer") {
+      const of = (sdp?: string) => sdp?.match(/a=fingerprint:\S+ (\S+)/)?.[1];
+      const known = of(p.pc.remoteDescription?.sdp);
+      if (known && known !== of(data.sdp)) {
+        // 对方那边当我走过一次，已经另建了一条连接，和旧的这条对不上。我这边也重新建
+        const { volume } = p;
+        this.remove(id);
+        this.add(id, volume);
+        // 由我发起的话，add 里已经重新发出邀请，这份应答就不要了
+        if (data.k === "answer") return;
+        p = this.peers.get(id)!;
+      }
+    }
+    await this.take(id, p, data);
+  }
+
+  private async take(id: number, p: Peer, data: Numbered) {
     if (data.k === "offer") p.asked = data;
     await this.inTurn(id, p, async () => {
       const { pc } = p;

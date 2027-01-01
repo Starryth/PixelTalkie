@@ -30,6 +30,14 @@ struct App {
     host: Mutex<Option<room::Host>>,
     share: Mutex<Option<Arc<Share>>>,
     finder: Arc<Finder>,
+    /// 开着的悬浮窗。开、关、挪都要等上一次做完，否则连着点几下会留下一个关不掉的
+    overlay: tokio::sync::Mutex<Option<Overlay>>,
+}
+
+struct Overlay {
+    corner: String,
+    /// 所在屏幕的左上角
+    screen: (i32, i32),
 }
 
 #[derive(Serialize)]
@@ -53,7 +61,7 @@ async fn create_room(handle: AppHandle, app: State<'_, App>, setup: room::Setup)
         .ok();
     let secure = tls.is_some();
     let resolver = handle.asset_resolver();
-    let assets: web::Assets = Arc::new(move |path| resolver.get(path.to_string()).map(|a| (a.bytes, a.mime_type)));
+    let assets: web::Assets = Arc::new(move |path| resolver.get(path.to_string()).map(|a| (a.bytes.into(), a.mime_type)));
     let host = room::start(setup, assets, tls.map(|c| c.acceptor), None).await?;
     let port = host.port;
     tokio::spawn(discovery::announce(host.room.clone(), port, host.closed()));
@@ -167,6 +175,9 @@ const OVERLAY_MARGIN: f64 = 12.0;
 /// 打开、移动或关闭游戏内悬浮窗。corner 形如 left-top；None 表示关闭。
 #[tauri::command]
 async fn set_overlay(handle: AppHandle, corner: Option<String>) -> Result<(), String> {
+    let app = handle.state::<App>();
+    let mut open = app.overlay.lock().await;
+    let before = open.take();
     if let Some(old) = handle.get_webview_window("overlay") {
         old.destroy().map_err(|e| e.to_string())?;
         // 等旧窗口真正消失，才能用同一个名字再开
@@ -181,8 +192,15 @@ async fn set_overlay(handle: AppHandle, corner: Option<String>) -> Result<(), St
     if !["left-top", "right-top", "left-bottom", "right-bottom"].contains(&corner.as_str()) {
         return Err("悬浮窗位置无效".into());
     }
-    let main = handle.get_webview_window("main").ok_or("主窗口不存在")?;
-    let monitor = main.current_monitor().ok().flatten().or(main.primary_monitor().ok().flatten()).ok_or("找不到显示器")?;
+    let screens = handle.available_monitors().unwrap_or_default();
+    // 有全屏的游戏就放在它那个屏幕，没有就留在原来的屏幕，一开始放在主屏
+    let find = |at: (i32, i32)| screens.iter().find(|m| (m.position().x, m.position().y) == at).cloned();
+    let monitor = fullscreen_at()
+        .and_then(find)
+        .or_else(|| before.and_then(|o| find(o.screen)))
+        .or_else(|| handle.primary_monitor().ok().flatten())
+        .or_else(|| screens.first().cloned())
+        .ok_or("找不到显示器")?;
     let scale = monitor.scale_factor();
     let (at, size) = (monitor.position().to_logical::<f64>(scale), monitor.size().to_logical::<f64>(scale));
     let x = if corner.starts_with("left") { OVERLAY_MARGIN } else { size.width - OVERLAY_SIZE.0 - OVERLAY_MARGIN };
@@ -206,7 +224,47 @@ async fn set_overlay(handle: AppHandle, corner: Option<String>) -> Result<(), St
         .additional_browser_args(BROWSER_ARGS)
         .build()
         .map_err(|e| e.to_string())?;
+    *open = Some(Overlay { corner, screen: (monitor.position().x, monitor.position().y) });
     window.set_ignore_cursor_events(true).map_err(|e| e.to_string())
+}
+
+/// 最前面的是铺满整个屏幕的别的程序（多半是游戏）时，返回那个屏幕的左上角。
+fn fullscreen_at() -> Option<(i32, i32)> {
+    use windows::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+        UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId},
+    };
+    unsafe {
+        let front = GetForegroundWindow();
+        let (mut pid, mut class, mut r) = (0, [0u16; 32], RECT::default());
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        let n = GetClassNameW(front, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        // 点一下桌面，最前面的就是它，也是铺满的
+        if pid == 0 || pid == std::process::id() || ["Progman", "WorkerW"].contains(&class.as_str()) {
+            return None;
+        }
+        GetWindowRect(front, &mut r).ok()?;
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let m = GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut info).as_bool().then_some(info.rcMonitor)?;
+        (r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom).then_some((m.left, m.top))
+    }
+}
+
+/// 游戏换到了别的屏幕，悬浮窗跟过去。
+fn follow_game(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    // 正在开或者关，下次再看
+    let Ok(open) = app.overlay.try_lock() else { return };
+    let Some(corner) = open.as_ref().filter(|o| fullscreen_at().is_some_and(|at| at != o.screen)).map(|o| o.corner.clone()) else { return };
+    drop(open);
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = set_overlay(handle, Some(corner)).await {
+            log::warn!("悬浮窗没能换到游戏所在的屏幕：{e}");
+        }
+    });
 }
 
 /// 用默认浏览器打开聊天里的链接。只放行网址，避免被用来启动程序。
@@ -296,6 +354,7 @@ fn watch_cover(window: tauri::WebviewWindow) {
         }
         loop {
             std::thread::sleep(Duration::from_millis(400));
+            follow_game(window.app_handle());
             let now = covered(windows::Win32::Foundation::HWND(main as *mut _));
             if now != told {
                 told = now;
@@ -359,6 +418,8 @@ fn main() {
                     }
                 })
                 .additional_browser_args(BROWSER_ARGS)
+                // 不关掉的话，拖进来的文件由它接走，页面收不到，没法把图片拖进聊天
+                .disable_drag_drop_handler()
                 .on_permission_request(|_, kind| match kind {
                     PermissionKind::Microphone => PermissionResponse::Allow,
                     _ => PermissionResponse::Default,

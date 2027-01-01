@@ -1,6 +1,6 @@
 [package]
 name = "pixeltalkie-server"
-version = "0.9.6"
+version = "0.9.7"
 description = "Self-hosted relay server for PixelTalkie: voice, screen sharing and chat"
 edition = "2021"
 license = "MIT"
@@ -22,6 +22,10 @@ socket2 = "0.6"
 if-addrs = "0.16"
 include_dir = "0.7"
 log = "0.4"
+
+# 有一项测试按真实速度转发画面，不优化的话电脑稍慢就跟不上，会误报
+[profile.test]
+opt-level = 1
 
 [profile.release]
 opt-level = 3

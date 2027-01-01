@@ -12,7 +12,7 @@ import { useGlide } from "./motion";
 import { SettingsDialog } from "./SettingsDialog";
 
 /** address：手动输入的地址，成功后记下来，下次直接点 */
-type Target = { label: string; host: string; port: number; server?: boolean; address?: string };
+type Target = { label: string; host: string; port: number; server?: boolean; address?: string; /** 上一次为什么没进去 */ error?: string };
 const PAGES: { id: Settings["lobby"]; name: Key }[] = [
   { id: "near", name: "附近的房间" },
   { id: "server", name: "服务器" },
@@ -48,8 +48,7 @@ export function Lobby({ busy }: { busy: boolean }) {
       }
     } catch (e) {
       if (e instanceof JoinError && (e.code === "need-password" || e.code === "password")) {
-        if (e.code === "password") notify(e.message, true);
-        setAsking(to);
+        setAsking({ ...to, error: e.code === "password" ? e.message : undefined });
       } else notify(errorText(e), true);
     }
   };
@@ -170,6 +169,7 @@ export function Lobby({ busy }: { busy: boolean }) {
       {asking && (
         <PasswordDialog
           label={asking.label}
+          error={asking.error}
           onClose={() => setAsking(null)}
           onSubmit={(pw) => {
             const to = asking;
@@ -332,7 +332,7 @@ function Searching() {
   );
 }
 
-function PasswordDialog({ label, onClose, onSubmit }: { label: string; onClose(): void; onSubmit(pw: string): void }) {
+function PasswordDialog({ label, error, onClose, onSubmit }: { label: string; error?: string; onClose(): void; onSubmit(pw: string): void }) {
   const [value, setValue] = useState("");
   return (
     <Dialog title={t("输入密码")} onClose={onClose}>
@@ -345,8 +345,13 @@ function PasswordDialog({ label, onClose, onSubmit }: { label: string; onClose()
       >
         <label>
           <span className="mb-3 block">{label}</span>
-          <input id="room-password" className="field" type="password" data-first autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} />
+          <input id="room-password" className="field" type="password" data-first autoComplete="off" value={value} aria-invalid={!!error} aria-describedby={error && "password-error"} onChange={(e) => setValue(e.target.value)} />
         </label>
+        {error && (
+          <p id="password-error" role="alert" className="text-red">
+            {say(error)}
+          </p>
+        )}
         <button className="btn-main" disabled={!value}>
           {t("加入")}
         </button>

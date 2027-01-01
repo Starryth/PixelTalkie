@@ -16,6 +16,9 @@ use pixeltalkie_core::room::{Room, PROTOCOL};
 const PORT: u16 = 47799;
 const EVERY: Duration = Duration::from_millis(1500);
 const EXPIRE: Duration = Duration::from_secs(6);
+/// 列表里最多放这么多房间，其中来自同一个地址的最多这么多
+const MAX_ROOMS: usize = 64;
+const MAX_FROM_ONE: usize = 8;
 /// 以前叫 Contact 时定的，换了就和旧版互相找不到
 const MAGIC: &str = "contact-room";
 
@@ -158,12 +161,15 @@ impl Finder {
             }
             return;
         }
-        // 同一个房间可能从多张网卡听到：优先用虚拟局域网的地址
-        if rooms.get(&b.id).is_some_and(|old| old.rank < rank && old.seen.is_some_and(|t| t.elapsed() < EXPIRE)) {
-            return;
-        }
-        if rooms.len() >= 64 && !rooms.contains_key(&b.id) {
-            return;
+        rooms.retain(|_, r| r.seen.is_some_and(|t| t.elapsed() < EXPIRE));
+        let address = ip.to_string();
+        match rooms.get(&b.id) {
+            // 同一个房间可能从多张网卡听到：只有更该用的地址（虚拟局域网）才能换掉现在这个。
+            // 别的情况一律不换，否则谁都能冒充这个房间，把人引到自己那里去。真换了房主的话，原来的过几秒就会消失
+            Some(old) if old.address != address && old.rank <= rank => return,
+            Some(_) => {}
+            None if rooms.len() >= MAX_ROOMS || rooms.values().filter(|r| r.address == address).count() >= MAX_FROM_ONE => return,
+            None => {}
         }
         rooms.insert(
             b.id.clone(),
@@ -171,7 +177,7 @@ impl Finder {
                 id: b.id,
                 name: b.name,
                 host_name: b.host,
-                address: ip.to_string(),
+                address,
                 port: b.port,
                 locked: b.locked,
                 count: b.count,
@@ -238,6 +244,20 @@ mod tests {
         let list = f.list();
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].address.as_str(), list[0].network), ("26.3.4.5", "Radmin VPN"));
+    }
+
+    #[test]
+    fn a_stranger_cannot_take_over_a_room() {
+        let f = Finder::default();
+        f.heard(&beacon("a"), "26.3.4.5:1".parse().unwrap());
+        f.heard(&beacon("a"), "26.9.9.9:1".parse().unwrap());
+        assert_eq!(f.list()[0].address, "26.3.4.5");
+        // 也不能拿一堆假房间占满列表
+        for i in 0..MAX_ROOMS {
+            f.heard(&beacon(&format!("fake {i}")), "26.9.9.9:1".parse().unwrap());
+        }
+        f.heard(&beacon("b"), "26.3.4.6:1".parse().unwrap());
+        assert_eq!(f.list().len(), MAX_FROM_ONE + 2);
     }
 
     #[test]

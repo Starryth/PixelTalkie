@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../lib/lang";
-import { mbps } from "../lib/quality";
 import { startWatching, stopWatching, view, watchStats } from "../lib/session";
 import { settings } from "../lib/settings";
 import { useStore } from "../lib/store";
@@ -17,13 +16,24 @@ function useSteady(on: boolean, beat: unknown) {
 /** 用逗号连起来，没有的跳过 */
 const list = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(t("，"));
 
+/** 自己在共享，而有人的网速跟不上 */
+function useSlow() {
+  const { shareStats: s } = useStore(view);
+  return useSteady(!!s?.viewers && s.slow, s);
+}
+
+/** 自己在共享，同时又在看别人的：名单上方没有提示条，就单独说一声 */
+export function SlowHint() {
+  const slow = useSlow();
+  const { sharing } = useStore(view);
+  return sharing && slow ? <p className="box drop mb-3 shrink-0 px-3 py-2 text-gold">{t("有人看你的共享时网速跟不上，可以调低码率")}</p> : null;
+}
+
 /** 有人在共享、自己还没看时，名单上方的提示条 */
 export function Shares() {
   const { sharing, shareStats: s, members } = useStore(view);
   const sharers = members.filter((m) => m.state.share);
-  const chosen = sharing?.kbps ?? 0;
-  const lowered = useSteady(!!s?.viewers && !!sharing?.dynamic && s.targetKbps < chosen * 0.9, s);
-  const slow = useSteady(!!s?.viewers && !sharing?.dynamic && s.slow, s);
+  const slow = useSlow();
   if (!sharing && !sharers.length) return null;
   return (
     <div className="mt-4 flex shrink-0 flex-wrap justify-center gap-4 px-1">
@@ -33,11 +43,10 @@ export function Shares() {
             s?.viewers ? t("{n} 人在看", { n: s.viewers }) : t("还没有人在看"),
             s && `${s.width}×${s.height}`,
             s && t("{n} 帧", { n: Math.round(s.fps) }),
-            s && !lowered && `${(s.kbps / 1000).toFixed(1)} Mbps`,
+            s && `${(s.kbps / 1000).toFixed(1)} Mbps`,
             sharing.audio && t("带声音"),
           )}
-          {s && lowered && <span className="text-gold">{t("，网速不够，码率已从 {from} 降到 {to} Mbps", { from: mbps(chosen), to: mbps(s.targetKbps) })}</span>}
-          {slow && <span className="text-gold">{t("，有人的网速跟不上，可以调低码率或打开动态码率")}</span>}
+          {slow && <span className="text-gold">{t("，有人的网速跟不上，可以调低码率")}</span>}
         </Banner>
       )}
       {sharers.map((m) => (

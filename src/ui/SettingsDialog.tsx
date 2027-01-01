@@ -75,6 +75,12 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
     </label>
   );
 
+  const keys = {
+    talk: { label: t("说话按键"), key: s.mode === "talk" ? s.talkKey : null },
+    mute: { label: t("开关麦克风"), key: s.muteKey },
+    deafen: { label: t("开关全部声音"), key: s.deafenKey },
+  };
+
   return (
     <Dialog title={t("设置")} onClose={onClose}>
       <div className="flex flex-col gap-6 overflow-y-auto p-5">
@@ -107,7 +113,7 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
               <p className="text-dim">{t("不说话时，音量条应该停在滑块左边。")}</p>
             </div>
           )}
-          {s.mode === "talk" && <KeyButton label={t("说话按键")} value={s.talkKey} onChange={(k) => k && settings.set({ talkKey: k })} />}
+          {s.mode === "talk" && <KeyButton label={keys.talk.label} value={s.talkKey} taken={[keys.mute, keys.deafen]} onChange={(k) => k && settings.set({ talkKey: k })} />}
         </Group>
 
         <Group title={t("降噪")} note={t(NOISE.find((n) => n.id === s.noise)!.hint)}>
@@ -116,14 +122,13 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
 
         <Group title={t("声音处理")}>
           <Toggle label={t("人声增强")} hint={t("去掉低频轰鸣，让咬字更清楚")} checked={s.enhance} onChange={(v) => settings.set({ enhance: v })} />
-          <Toggle label={t("自动调整音量")} hint={t("离麦克风忽远忽近时，声音也差不多大")} checked={s.autoGain} onChange={(v) => settings.set({ autoGain: v })} />
           <Toggle label={t("回声消除")} hint={t("用音箱时一定要开")} checked={s.echoCancel} onChange={(v) => settings.set({ echoCancel: v })} />
         </Group>
 
         {isNative && (
           <Group title={t("快捷键")} note={t("在游戏里也有效。")}>
-            <KeyButton combo label={t("开关麦克风")} value={s.muteKey} onChange={(muteKey) => settings.set({ muteKey })} />
-            <KeyButton combo label={t("开关全部声音")} value={s.deafenKey} onChange={(deafenKey) => settings.set({ deafenKey })} />
+            <KeyButton combo label={keys.mute.label} value={s.muteKey} taken={[keys.talk, keys.deafen]} onChange={(muteKey) => settings.set({ muteKey })} />
+            <KeyButton combo label={keys.deafen.label} value={s.deafenKey} taken={[keys.talk, keys.mute]} onChange={(deafenKey) => settings.set({ deafenKey })} />
           </Group>
         )}
 

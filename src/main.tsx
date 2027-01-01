@@ -19,6 +19,14 @@ if (import.meta.env.PROD) {
   });
 }
 
+// 文件拖到聊天以外的地方：不理它，否则整个页面会变成那个文件，也就掉线了
+window.addEventListener("dragover", (e) => {
+  if (e.defaultPrevented) return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = "none";
+});
+window.addEventListener("drop", (e) => e.preventDefault());
+
 const page = document.documentElement;
 // 不在前台时，装饰性的动画停下，标题栏变暗
 const focus = () => (page.dataset.active = String(document.hasFocus()));

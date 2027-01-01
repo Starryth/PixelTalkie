@@ -2,11 +2,14 @@
 //! 浏览器只允许加密网页使用麦克风，所以用自己签发的证书；第一次打开时浏览器会警告，需要手动放行。
 
 use std::{
+    borrow::Cow,
+    collections::HashMap,
+    future::Future,
     io,
-    net::SocketAddr,
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     path::Path,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -22,6 +25,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
     sync::mpsc,
+    time::{Instant, Sleep},
 };
 use tokio_rustls::{
     rustls::{
@@ -36,12 +40,18 @@ use tokio_rustls::{
 /// 第一个字节是它，说明对方在发起加密连接
 const TLS_HANDSHAKE: u8 = 0x16;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// 一条连接这么久一个字节都没动，就断开。进了房间的人每 2 秒有一次心跳，不会碰到
+const IDLE_LIMIT: Duration = Duration::from_secs(25);
+/// 总共和每个地址最多同时开这么多连接，免得陌生人不用密码就能占满。
+/// 一个浏览器打开网页版时会同时开六条，几个人可能共用一个公网地址
+const MAX_CONNECTIONS: usize = 256;
+const MAX_PER_ADDRESS: usize = 64;
 const RENEW_AFTER: Duration = Duration::from_secs(365 * 86400);
 const CSP: &str = "default-src 'self'; connect-src 'self' wss:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; \
     style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /// 按路径取界面文件，返回内容和类型。
-pub type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
+pub type Assets = Arc<dyn Fn(&str) -> Option<(Cow<'static, [u8]>, String)> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Peer {
@@ -49,41 +59,101 @@ pub struct Peer {
     pub tls: bool,
 }
 
-pub enum Conn {
+/// 每个来源占着几条连接。
+#[derive(Default)]
+struct Seats(Mutex<HashMap<IpAddr, usize>>);
+
+/// 占着一个名额，丢弃时还回去。
+struct Seat {
+    seats: Arc<Seats>,
+    of: IpAddr,
+}
+
+impl Seats {
+    fn take(self: &Arc<Self>, ip: IpAddr) -> Option<Seat> {
+        let (of, mut all) = (source(ip), self.0.lock().unwrap());
+        if all.values().sum::<usize>() >= MAX_CONNECTIONS || all.get(&of).is_some_and(|n| *n >= MAX_PER_ADDRESS) {
+            return None;
+        }
+        *all.entry(of).or_default() += 1;
+        Some(Seat { seats: self.clone(), of })
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut all = self.seats.0.lock().unwrap();
+        if let Some(n) = all.get_mut(&self.of) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.of);
+            }
+        }
+    }
+}
+
+/// 限制次数时按什么算同一个人。一户人家的 IPv6 有数不清的地址，只看前一半。
+pub fn source(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() >> 64 << 64).into(),
+        v4 => v4,
+    }
+}
+
+enum Stream {
     Plain(TcpStream),
     Tls(Box<TlsStream<TcpStream>>),
 }
 
-macro_rules! forward {
-    ($self:ident, $s:ident => $e:expr) => {
-        match $self.get_mut() {
-            Conn::Plain($s) => {
-                let $s = Pin::new($s);
-                $e
-            }
-            Conn::Tls($s) => {
-                let $s = Pin::new($s.as_mut());
-                $e
-            }
+pub struct Conn {
+    stream: Stream,
+    idle: Pin<Box<Sleep>>,
+    _seat: Seat,
+}
+
+impl Conn {
+    /// 有动静就重新计时；一直没动静，到时间就当作断了。
+    fn watch<T>(&mut self, cx: &mut Context<'_>, done: Poll<io::Result<T>>) -> Poll<io::Result<T>> {
+        if done.is_ready() {
+            self.idle.as_mut().reset(Instant::now() + IDLE_LIMIT);
+            return done;
         }
-    };
+        self.idle.as_mut().poll(cx).map(|()| Err(io::ErrorKind::TimedOut.into()))
+    }
+}
+
+macro_rules! forward {
+    ($self:ident, $cx:ident, $s:ident => $e:expr) => {{
+        let conn = $self.get_mut();
+        let done = match &mut conn.stream {
+            Stream::Plain(s) => {
+                let $s = Pin::new(s);
+                $e
+            }
+            Stream::Tls(s) => {
+                let $s = Pin::new(s.as_mut());
+                $e
+            }
+        };
+        conn.watch($cx, done)
+    }};
 }
 
 impl AsyncRead for Conn {
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        forward!(self, s => s.poll_read(cx, buf))
+        forward!(self, cx, s => s.poll_read(cx, buf))
     }
 }
 
 impl AsyncWrite for Conn {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        forward!(self, s => s.poll_write(cx, buf))
+        forward!(self, cx, s => s.poll_write(cx, buf))
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        forward!(self, s => s.poll_flush(cx))
+        forward!(self, cx, s => s.poll_flush(cx))
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        forward!(self, s => s.poll_shutdown(cx))
+        forward!(self, cx, s => s.poll_shutdown(cx))
     }
 }
 
@@ -98,22 +168,37 @@ impl DualListener {
         let local = listener.local_addr()?;
         let (tx, rx) = mpsc::channel(16);
         tokio::spawn(async move {
+            let seats = Arc::new(Seats::default());
+            // 有人捣乱时会一直出错，一分钟记一次就够了
+            let mut warned: Option<Instant> = None;
+            let mut warn = |what: String| {
+                if warned.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+                    warned = Some(Instant::now());
+                    log::warn!("{what}");
+                }
+            };
             loop {
                 let (stream, addr) = tokio::select! {
                     _ = tx.closed() => return,
                     r = listener.accept() => match r {
                         Ok(v) => v,
-                        Err(_) => {
+                        Err(e) => {
+                            warn(format!("接不了新的连接：{e}"));
                             tokio::time::sleep(Duration::from_millis(100)).await;
                             continue;
                         }
                     },
                 };
+                let Some(seat) = seats.take(addr.ip()) else {
+                    warn("同时开着的连接太多，先不接新的".into());
+                    continue;
+                };
                 // 各自握手，慢的那个不会挡住别人
                 let (tx, tls) = (tx.clone(), tls.clone());
                 tokio::spawn(async move {
-                    if let Ok(Some(conn)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, open(stream, tls)).await {
-                        let peer = Peer { addr, tls: matches!(conn, Conn::Tls(_)) };
+                    if let Ok(Some(stream)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, open(stream, tls)).await {
+                        let peer = Peer { addr, tls: matches!(stream, Stream::Tls(_)) };
+                        let conn = Conn { stream, idle: Box::pin(tokio::time::sleep(IDLE_LIMIT)), _seat: seat };
                         let _ = tx.send((conn, peer)).await;
                     }
                 });
@@ -123,16 +208,16 @@ impl DualListener {
     }
 }
 
-async fn open(stream: TcpStream, tls: Option<TlsAcceptor>) -> Option<Conn> {
+async fn open(stream: TcpStream, tls: Option<TlsAcceptor>) -> Option<Stream> {
     let _ = stream.set_nodelay(true);
     let mut first = [0u8; 1];
     if stream.peek(&mut first).await.ok()? == 0 {
         return None;
     }
     if first[0] == TLS_HANDSHAKE {
-        return tls?.accept(stream).await.ok().map(|s| Conn::Tls(Box::new(s)));
+        return tls?.accept(stream).await.ok().map(|s| Stream::Tls(Box::new(s)));
     }
-    Some(Conn::Plain(stream))
+    Some(Stream::Plain(stream))
 }
 
 impl Listener for DualListener {
@@ -159,6 +244,8 @@ pub struct Certificate {
     pub acceptor: TlsAcceptor,
     /// 证书的 SHA-256，用来确认中间没有人冒充
     pub fingerprint: [u8; 32],
+    /// 由证书的私钥算出来，别人猜不到，重启后也不变。给语音中转的账号用
+    pub secret: [u8; 32],
 }
 
 /// 读取或新建证书。证书要长期不变，浏览器才能记住“已放行”。
@@ -189,6 +276,7 @@ pub fn certificate(dir: &Path, addresses: Vec<String>) -> Result<Certificate, St
         }
     };
     let fingerprint = Sha256::digest(&cert).into();
+    let secret = Sha256::new().chain_update(b"turn").chain_update(&key).finalize().into();
     // 另一个加密库要额外的编译工具，ring 足够
     #[allow(deprecated)]
     let mut config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
@@ -198,7 +286,7 @@ pub fn certificate(dir: &Path, addresses: Vec<String>) -> Result<Certificate, St
         .with_single_cert(vec![CertificateDer::from(cert)], PrivatePkcs8KeyDer::from(key).into())
         .map_err(|e| text(&e))?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Certificate { acceptor: TlsAcceptor::from(Arc::new(config)), fingerprint })
+    Ok(Certificate { acceptor: TlsAcceptor::from(Arc::new(config)), fingerprint, secret })
 }
 
 /// 浏览器打开房主或服务器地址时看到的页面。named：允许用域名访问，只有服务器才会有域名。
@@ -264,11 +352,54 @@ mod tests {
     }
 
     #[test]
+    fn one_address_cannot_take_every_seat() {
+        let seats = Arc::new(Seats::default());
+        let ip = |n: usize| IpAddr::from([26, 1, (n / 256) as u8, (n % 256) as u8]);
+        let mut held: Vec<_> = (0..MAX_PER_ADDRESS).map(|_| seats.take(ip(1)).unwrap()).collect();
+        assert!(seats.take(ip(1)).is_none());
+        held.pop();
+        held.push(seats.take(ip(1)).unwrap());
+        held.extend((MAX_PER_ADDRESS..MAX_CONNECTIONS).map(|n| seats.take(ip(n)).unwrap()));
+        assert!(seats.take(ip(999)).is_none());
+        held.clear();
+        assert!(seats.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_household_counts_as_one() {
+        let same = |a: &str, b: &str| source(a.parse().unwrap()) == source(b.parse().unwrap());
+        assert!(same("2001:db8:1:2::1", "2001:db8:1:2:ffff::9"));
+        assert!(!same("2001:db8:1:2::1", "2001:db8:1:3::1"));
+        assert!(same("::ffff:26.1.2.3", "26.1.2.3"));
+        assert!(!same("26.1.2.3", "26.1.2.4"));
+    }
+
+    /// 连上来却不说话的，不能一直占着。
+    #[tokio::test]
+    async fn silent_connections_are_dropped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let mut dual = DualListener::new(listener, None).unwrap();
+        let mut client = TcpStream::connect(at).await.unwrap();
+        client.write_all(b"GET").await.unwrap();
+        let (mut conn, peer) = dual.accept().await;
+        assert!(!peer.tls);
+        // 从这里起时间是假的，没事可做时直接跳到下一个定时器
+        tokio::time::pause();
+        let mut buf = [0u8; 8];
+        assert_eq!(conn.read(&mut buf).await.unwrap(), 3);
+        let since = Instant::now();
+        assert_eq!(conn.read(&mut buf).await.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(since.elapsed() >= IDLE_LIMIT);
+    }
+
+    #[test]
     fn certificate_is_created_once() {
         let dir = std::env::temp_dir().join(format!("pixeltalkie-cert-{}", std::process::id()));
-        certificate(&dir, vec!["26.1.1.1".into()]).map(|_| ()).unwrap();
+        let secret = certificate(&dir, vec!["26.1.1.1".into()]).map(|c| c.secret).unwrap();
         let first = std::fs::read(dir.join("web-cert.der")).unwrap();
-        certificate(&dir, vec!["26.1.1.2".into()]).map(|_| ()).unwrap();
+        assert_eq!(secret, certificate(&dir, vec!["26.1.1.2".into()]).map(|c| c.secret).unwrap());
         assert_eq!(first, std::fs::read(dir.join("web-cert.der")).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }

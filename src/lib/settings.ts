@@ -14,7 +14,6 @@ export type Settings = {
   echoCancel: boolean;
   /** 强力：用 RNNoise 去掉键盘声，会多约 20 毫秒延迟 */
   noise: "off" | "normal" | "strong";
-  autoGain: boolean;
   /** 人声增强：去掉低频轰鸣，让咬字更清楚 */
   enhance: boolean;
   /** 一直开着、声音够大才发、按住才发 */
@@ -58,7 +57,6 @@ const defaults: Settings = {
   micGain: 100,
   echoCancel: true,
   noise: "strong",
-  autoGain: true,
   enhance: true,
   mode: "open",
   threshold: 35,
@@ -73,7 +71,7 @@ const defaults: Settings = {
   overlay: false,
   overlayCorner: "left-top",
   volumes: {},
-  share: { height: 1080, fps: 30, kbps: null, dynamic: true, audio: true },
+  share: { height: 1080, fps: 60, kbps: null, audio: true },
   lastAddress: "",
   recent: [],
   lobby: "near",
@@ -85,12 +83,14 @@ function load(): Settings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     // 0.5 换了更好的降噪模型：之前用默认档的人改用新的默认档。enhance 是 0.5 才有的，拿它认旧设置
     if (saved.enhance === undefined && saved.noise === "normal") saved.noise = defaults.noise;
-    // 0.9.4 及以前只有固定的几档画质，存着的码率是档位带来的，不是自己调的，改用推荐值。dynamic 是后来才有的，拿它认旧设置
-    if (saved.share && saved.share.dynamic === undefined) {
-      delete saved.share.kbps;
-      // 1080p 60 帧是那时的默认档，当作没改过，跟着用新的默认帧率
-      if (saved.share.height === 1080 && saved.share.fps === 60) delete saved.share.fps;
-    }
+    // 0.9.4 及以前只有固定的几档画质，存着的码率是档位带来的，不是自己调的，改用推荐值。language 是 0.9.5 才有的，拿它认旧设置
+    if (saved.share && saved.language === undefined) delete saved.share.kbps;
+    // 0.9.5 和 0.9.6 默认 30 帧：这几项都还是那时的默认值，就当作没改过，用新的默认帧率。dynamic 只有那两版会存，默认是开着的
+    const s = saved.share;
+    if (s?.dynamic === true && s.height === 1080 && s.fps === 30 && s.kbps === null) delete s.fps;
+    // 0.9.6 及以前的两个开关，现在没有了
+    delete saved.autoGain;
+    delete s?.dynamic;
     return { ...defaults, ...saved, share: { ...defaults.share, ...saved.share } };
   } catch {
     return defaults;
@@ -98,4 +98,9 @@ function load(): Settings {
 }
 
 export const settings = new Store<Settings>(load());
-settings.subscribe(() => localStorage.setItem(KEY, JSON.stringify(settings.get())));
+settings.subscribe(() => {
+  // 网页版：浏览器禁了网站数据，或者存满了。存不下也要能用，只是下次打开要重新设
+  try {
+    localStorage.setItem(KEY, JSON.stringify(settings.get()));
+  } catch {}
+});

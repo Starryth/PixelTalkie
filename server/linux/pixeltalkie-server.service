@@ -7,6 +7,8 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/pixeltalkie-server /var/lib/pixeltalkie-server
 Restart=on-failure
 RestartSec=5
+# 每条连接都要占一个，系统默认只给 1024
+LimitNOFILE=8192
 # 屏幕上的文字里有密码和昵称，不写进系统日志。运行情况看 /var/lib/pixeltalkie-server/pixeltalkie-server.log
 StandardOutput=null
 StandardError=journal

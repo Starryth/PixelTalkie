@@ -8,7 +8,7 @@
 ### Pixel-Style Voice Chat for Gaming Friends: No Accounts, Direct P2P or Self-Hosted
 
 <p>
-  <a href="../../../../releases/tag/v0.9.6"><img src="https://img.shields.io/badge/Release-v0.9.6-f2ad22?style=flat-square" alt="Release v0.9.6"></a>
+  <a href="../../../../releases/tag/v0.9.7"><img src="https://img.shields.io/badge/Release-v0.9.7-f2ad22?style=flat-square" alt="Release v0.9.7"></a>
   <img src="https://img.shields.io/badge/App-Windows_x64_%7C_ARM64-475569?style=flat-square" alt="App: Windows x64 and ARM64">
   <img src="https://img.shields.io/badge/Server-Windows_%7C_Linux_x86__64-475569?style=flat-square" alt="Server: Windows and Linux x86_64">
   <img src="https://img.shields.io/badge/Built_with-Rust_%2B_Tauri-0f172a?style=flat-square" alt="Built with Rust and Tauri">
@@ -44,9 +44,9 @@
 ## Features
 
 - **No sign-up, two ways to connect**: Peer to peer, data goes straight between friends and rooms show up in the lobby by themselves. With your own server, friends only need an address and a password, and nobody needs VPN software. One app does both.
-- **Screen sharing**: Your graphics card encodes H.264 once and every viewer gets the same picture, so more viewers do not cost more GPU. Up to 4K at 120 fps, from 1 to 50 Mbps, with a recommended bitrate for each resolution and frame rate. Adaptive bitrate is on by default: it steps down on a slow network and climbs back afterwards.
+- **Screen sharing**: Your graphics card encodes H.264 once and every viewer gets the same picture, so more viewers do not cost more GPU. Up to 4K at 120 fps, from 1 to 50 Mbps, with a recommended bitrate for each resolution and frame rate.
 - **Shared sound without the echo**: Sharing a whole screen includes the computer's sound but leaves out your friends' voices. Sharing one window includes only that program's sound.
-- **Clear voices in noisy rooms**: Three levels of noise reduction remove keyboard, mouse and fan noise, along with voice enhancement and automatic volume. Keep the mic open, send only when you speak, or use push to talk. Shortcuts work inside games too.
+- **Clear voices in noisy rooms**: Three levels of noise reduction remove keyboard, mouse and fan noise, along with voice enhancement. Keep the mic open, send only when you speak, or use push to talk. Shortcuts work inside games too.
 - **A handheld-console look**: 54 pixel avatars that open their mouths when you talk and wear a mask when you are muted. Light and dark themes, Chinese and English, and an in-game overlay.
 - **The room survives its host**: When the host leaves or drops out, the room moves to the next person and keeps its chat. Lost connections come back by themselves.
 - **One file, nothing to install**: A single exe. No ads, no data collection, and logs stay on your own computer.
@@ -66,7 +66,7 @@
 
 ## Downloads
 
-The current version is `v0.9.6`. All files are on [Releases](../../../../releases).
+The current version is `v0.9.7`. All files are on [Releases](../../../../releases).
 
 | Platform | What it is | Download | Notes |
 | :--- | :--- | :--- | :--- |
@@ -109,8 +109,8 @@ The app fills in a recommended bitrate once you pick a resolution and frame rate
 | Resolution and frame rate | Recommended bitrate |
 | :--- | :--- |
 | 720p, 60 fps | 5 Mbps |
-| **1080p, 30 fps (default)** | **6.5 Mbps** |
-| 1080p, 60 fps | 10 Mbps |
+| 1080p, 30 fps | 6.5 Mbps |
+| **1080p, 60 fps (default)** | **10 Mbps** |
 | 1440p, 60 fps | 16 Mbps |
 | 2160p, 60 fps | 30.5 Mbps |
 
@@ -143,13 +143,13 @@ Then open these ports in the cloud server's security group, or forward them on y
 <details>
 <summary><strong>How much bandwidth does it need?</strong></summary>
 
-Estimated server upload at the default 1080p, 30 fps and 6.5 Mbps:
+Estimated server upload at the default 1080p, 60 fps and 10 Mbps:
 
 | What is going on | Server upload |
 | :--- | :--- |
 | 4 people talking | About 1 to 2 Mbps |
-| 1 person sharing, 3 watching | About 21 Mbps |
-| 1 person sharing, 15 watching | About 100 Mbps |
+| 1 person sharing, 3 watching | About 33 Mbps |
+| 1 person sharing, 15 watching | About 165 Mbps |
 
 The server only forwards data and never re-encodes, so it needs little CPU and memory and no graphics card. The Linux version was tested in a Debian 13 virtual machine. High-traffic sharing has not been tested on a real Linux server yet.
 

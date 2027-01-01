@@ -1,6 +1,6 @@
 [package]
 name = "pixeltalkie-core"
-version = "0.9.6"
+version = "0.9.7"
 description = "The parts shared by the PixelTalkie app and its server: rooms and the web page"
 edition = "2021"
 license = "MIT"
@@ -20,3 +20,6 @@ rand = "0.9"
 hex = "0.4"
 log = "0.4"
 time = { version = "0.3", features = ["local-offset"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util", "io-util"] }

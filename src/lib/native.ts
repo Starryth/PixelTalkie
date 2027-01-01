@@ -44,14 +44,13 @@ export type RoomSetup = {
   chat?: ChatEntry[];
 };
 export type ChatEntry = { mid: string; from: number; name: string; at: number; text: string; image?: string };
-/** dynamic：网速不够时自动降低码率，kbps 是上限；关掉就一直用 kbps */
-export type ShareOptions = { height: number; fps: number; kbps: number; dynamic: boolean; audio: boolean };
+/** kbps 是固定的，不随网速变 */
+export type ShareOptions = { height: number; fps: number; kbps: number; audio: boolean };
 export type ShareInfo = { width: number; height: number; fps: number; audio: boolean; encoder: string };
 export type ShareStats = {
   viewers: number;
   fps: number;
   kbps: number;
-  targetKbps: number;
   audioPeak: number;
   width: number;
   height: number;

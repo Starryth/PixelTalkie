@@ -165,9 +165,6 @@ const ui = {
   已是推荐码率: "This is the recommended bitrate",
   "推荐 {n} Mbps": "Recommended: {n} Mbps",
   用推荐值: "Use it",
-  动态码率: "Adaptive bitrate",
-  "随网速升降，最高到这个码率": "Follows the connection, up to this bitrate",
-  "固定不变，网速不够时会卡": "Never changes, stutters on a slow connection",
   同时共享声音: "Share sound too",
   只包含这个程序的声音: "Only the sound of this program",
   "电脑的全部声音，不含队友说话": "All computer sound, without your friends’ voices",
@@ -180,8 +177,7 @@ const ui = {
   "{n} 人在看": "{n} watching",
   还没有人在看: "Nobody is watching yet",
   带声音: "with sound",
-  "，网速不够，码率已从 {from} 降到 {to} Mbps": ", slow connection, bitrate lowered from {from} to {to} Mbps",
-  "，有人的网速跟不上，可以调低码率或打开动态码率": ", someone’s connection can’t keep up. Lower the bitrate or turn on adaptive bitrate",
+  "，有人的网速跟不上，可以调低码率": ", someone’s connection can’t keep up. Try a lower bitrate",
   "{name} 正在共享屏幕": "{name} is sharing a screen",
   "正在连接 {name} 的屏幕…": "Connecting to {name}’s screen…",
   "{name}的屏幕": "{name}’s screen",
@@ -217,8 +213,6 @@ const ui = {
   声音处理: "Voice processing",
   人声增强: "Clearer voice",
   "去掉低频轰鸣，让咬字更清楚": "Removes low rumble so words are easier to make out",
-  自动调整音量: "Automatic volume",
-  "离麦克风忽远忽近时，声音也差不多大": "Keeps your voice at an even level when you move around",
   回声消除: "Echo cancellation",
   用音箱时一定要开: "Needed if you use speakers",
   快捷键: "Shortcuts",
@@ -263,6 +257,10 @@ const ui = {
   "点一下就换，朋友也会看到。": "Click one to use it. Your friends see it too.",
   随机换一个: "Random",
   按昵称生成: "Made from your name",
+  "界面出了点问题，语音不受影响。": "Something went wrong with this screen. Voice still works.",
+  重新显示: "Show it again",
+  "{key} 已经用在“{name}”上了，换一个键": "{key} is already used for “{name}”. Pick another key",
+  "有人看你的共享时网速跟不上，可以调低码率": "Someone watching your share can’t keep up. Try a lower bitrate",
 };
 
 /** 后端、房主和服务器给的报错，以及存下来的按键名。它们到手时已经是成形的句子，由 say 来认 */
@@ -385,6 +383,11 @@ export const spoken = {
   "鼠标侧键 1": "Mouse side button 1",
   "鼠标侧键 2": "Mouse side button 2",
   "小键盘 {key}": "Numpad {key}",
+  "对方的回应不正常，已断开。可能有人在冒充": "The other side gave an unexpected answer, so the connection was closed. Someone may be impersonating it",
+  "麦克风恢复了，别人又能听到你了": "Your microphone is back. Others can hear you again",
+  "麦克风接好了，点“开麦”就能说话": "Your microphone is ready. Click “Unmute” to talk",
+  "原来的房主又连上了，已经回到他的房间": "The original host is back, so everyone has returned to that room",
+  "录不到电脑的声音，这次只共享画面": "Can’t record the computer’s sound, so only the picture is shared",
 };
 
 /** 头像的名字 */

@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { say, t, type Key } from "../lib/lang";
 import { showLevel } from "../lib/session";
 import { settings, type Settings } from "../lib/settings";
@@ -154,6 +155,24 @@ export function ThemePicker() {
   return <Segmented label={t("外观")} value={theme} options={THEMES} onChange={(theme) => settings.set({ theme })} />;
 }
 
+/**
+ * 对话框开着时，浏览器不让点它以外的任何东西，标题栏也在内。点在那上面就替它转达一下，
+ * 否则窗口拖不动，点最小化却把对话框关了。返回 false 表示点的不是标题栏。
+ */
+function titleBar(e: MouseEvent) {
+  const bar = document.querySelector("[data-titlebar]");
+  const inside = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+  };
+  if (!bar || !inside(bar)) return false;
+  const button = [...bar.querySelectorAll("button")].find(inside);
+  if (e.button !== 0) return true;
+  if (button) button.click();
+  else void getCurrentWindow().startDragging();
+  return true;
+}
+
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose(): void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -173,12 +192,14 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
       ref={ref}
       tabIndex={-1}
       aria-labelledby={heading}
-      onClose={onClose}
+      // 这两个事件会从里层的窗口传上来，只认自己的，否则按一次 Esc 会把两层都关掉
+      onClose={(e) => e.target === ref.current && onClose()}
       onCancel={(e) => {
+        if (e.target !== ref.current) return;
         e.preventDefault();
         onClose();
       }}
-      onMouseDown={(e) => e.target === ref.current && onClose()}
+      onMouseDown={(e) => e.target === ref.current && !titleBar(e) && onClose()}
       className={`sheet box m-auto max-h-[86vh] w-[calc(100%-2rem)] overflow-hidden text-text ${wide ? "max-w-3xl" : "max-w-[480px]"}`}
     >
       <div className="flex max-h-[86vh] flex-col">

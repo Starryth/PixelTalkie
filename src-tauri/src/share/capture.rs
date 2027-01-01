@@ -20,7 +20,6 @@ use windows::{
             Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
             Graphics::Capture::IGraphicsCaptureItemInterop,
         },
-        UI::WindowsAndMessaging::IsWindow,
     },
 };
 
@@ -32,7 +31,6 @@ use super::{
 const BUFFERS: i32 = 3;
 
 pub struct Capture {
-    device: IDirect3DDevice,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     size: SizeInt32,
@@ -95,7 +93,7 @@ impl Capture {
         let _ = session.SetIsBorderRequired(false);
         let _ = session.SetMinUpdateInterval(TimeSpan { Duration: 10_000 });
         session.StartCapture().map_err(|e| err("无法开始屏幕捕获", e))?;
-        Ok(Capture { device, pool, session, size, closed, target, _item: item })
+        Ok(Capture { pool, session, size, closed, target, _item: item })
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -104,11 +102,11 @@ impl Capture {
 
     /// 窗口被关掉，或者显示器被拔掉。
     pub fn closed(&self) -> bool {
-        let gone = matches!(self.target, Target::Window(h) if !unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool());
-        gone || self.closed.load(Ordering::Relaxed)
+        self.target.gone() || self.closed.load(Ordering::Relaxed)
     }
 
     /// 最新的一帧；中间积压的直接跳过。没有新画面时返回 None。
+    /// 尺寸变了以后也返回 None，要看 size，照新的尺寸重新开一个。
     pub fn latest(&mut self) -> Option<Frame> {
         let mut last: Option<Direct3D11CaptureFrame> = None;
         while let Ok(f) = self.pool.TryGetNextFrame() {
@@ -119,10 +117,9 @@ impl Capture {
         let frame = last?;
         let content = frame.ContentSize().ok()?;
         if content != self.size {
-            // 尺寸变了：按新尺寸重建缓冲，这一帧可能是裁切过的，丢掉
+            // 缓冲还是原来的大小，这一帧可能是裁切过的，丢掉
             self.size = content;
             let _ = frame.Close();
-            let _ = self.pool.Recreate(&self.device, DirectXPixelFormat::B8G8R8A8UIntNormalized, BUFFERS, content);
             return None;
         }
         let texture = unsafe { frame.Surface().ok()?.cast::<IDirect3DDxgiInterfaceAccess>().ok()?.GetInterface().ok()? };

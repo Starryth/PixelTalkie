@@ -741,6 +741,18 @@ dialog.sheet::backdrop {
     display: none;
   }
 }
+/* 英文的六个词加起来更长 */
+@container (max-width: calc(392px + 22em)) {
+  html:lang(en) .cmd:not(.main) > .word {
+    display: none;
+  }
+}
+/* 大号字、窗口又缩到最小时，连“共享屏幕”也放不下 */
+@container (max-width: calc(392px + 6em)) {
+  html:lang(en) .cmd > .word {
+    display: none;
+  }
+}
 
 /* 看共享：四周变黑，手一停菜单就让开 */
 .room[data-theater="true"] {

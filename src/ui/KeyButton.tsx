@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { say, t } from "../lib/lang";
 import type { HotKey } from "../lib/native";
-import { pauseHotkeys } from "../lib/session";
+import { notify, pauseHotkeys } from "../lib/session";
 
 const SIDES: Record<string, [number, string]> = {
   ShiftLeft: [0xa0, "左 Shift"],
@@ -22,16 +22,33 @@ function keyName(e: KeyboardEvent) {
 /** 按键的名字存的是中文，显示时再翻译。组合键要拆开，一个一个来 */
 export const keyLabel = (k: HotKey) => k.label.split(" + ").map(say).join(" + ");
 
+/** 正在等按键的那一个。同时只能有一个，否则按一次会把两项都改了 */
+let waiting: (() => void) | null = null;
+
+const same = (a: HotKey, b: HotKey | null) => !!b && a.code === b.code && !a.ctrl === !b.ctrl && !a.alt === !b.alt && !a.shift === !b.shift;
+
+type Props = {
+  label: string;
+  value: HotKey | null;
+  combo?: boolean;
+  /** 别的快捷键已经用了哪些键，不能重复 */
+  taken: { label: string; key: HotKey | null }[];
+  onChange(k: HotKey | null): void;
+};
 /** 点一下，再按想用的键。combo 允许 Ctrl+M 这样的组合；否则 Ctrl 等键可以单独使用。 */
-export function KeyButton({ label, value, combo, onChange }: { label: string; value: HotKey | null; combo?: boolean; onChange(k: HotKey | null): void }) {
+export function KeyButton({ label, value, combo, taken, onChange }: Props) {
   const [listening, setListening] = useState(false);
 
   useEffect(() => {
     if (!listening) return;
     pauseHotkeys(true);
+    const stop = () => setListening(false);
+    waiting = stop;
     const done = (k?: HotKey) => {
-      if (k) onChange(k);
-      setListening(false);
+      const other = k && taken.find((t) => same(k, t.key));
+      if (other) notify(t("{key} 已经用在“{name}”上了，换一个键", { key: keyLabel(k!), name: other.label }), true);
+      else if (k) onChange(k);
+      stop();
     };
     const key = (e: KeyboardEvent) => {
       e.preventDefault();
@@ -59,9 +76,15 @@ export function KeyButton({ label, value, combo, onChange }: { label: string; va
     return () => {
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("mousedown", mouse, true);
+      if (waiting === stop) waiting = null;
       pauseHotkeys(false);
     };
   }, [listening]);
+
+  const toggle = () => {
+    if (!listening) waiting?.();
+    setListening(!listening);
+  };
 
   const name = value ? keyLabel(value) : t("未设置");
   return (
@@ -73,7 +96,7 @@ export function KeyButton({ label, value, combo, onChange }: { label: string; va
             {t("清除")}
           </button>
         )}
-        <button className={`btn min-w-28 ${listening ? "!bg-accent !text-ink" : ""}`} aria-label={`${label}${t("：")}${name}`} onClick={() => setListening(!listening)}>
+        <button className={`btn min-w-28 ${listening ? "!bg-accent !text-ink" : ""}`} aria-label={`${label}${t("：")}${name}`} onClick={toggle}>
           {listening ? t("请按键，Esc 取消") : name}
         </button>
       </span>

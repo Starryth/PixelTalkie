@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { say, t } from "../lib/lang";
 import { errorText, native, type Source } from "../lib/native";
 import { HEIGHTS, KBPS, mbps, RATES, realHeight, recommend } from "../lib/quality";
-import { startShare, view } from "../lib/session";
+import { startShare, stopShare, view } from "../lib/session";
 import { settings, type Settings } from "../lib/settings";
 import { useStore } from "../lib/store";
 import { Dialog, Fader, Toggle } from "./controls";
@@ -38,17 +38,28 @@ export function SourceDialog({ onClose }: { onClose(): void }) {
     settings.set({ share: { ...share, ...patch } });
   };
 
+  // 还在启动就把窗口关了，是不想共享了
+  const pending = useRef(false);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      if (pending.current) stopShare();
+    };
+  }, []);
+
   const start = async () => {
-    if (!picked) return;
+    if (!picked || pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError("");
-    try {
-      await startShare(picked.id, { ...share, kbps });
-      onClose();
-    } catch (e) {
-      setError(errorText(e));
-      setBusy(false);
-    }
+    const failed = await startShare(picked.id, { ...share, kbps }).then(() => "", errorText);
+    pending.current = false;
+    if (gone.current) return;
+    if (!failed) return onClose();
+    setError(failed);
+    setBusy(false);
   };
 
   return (
@@ -114,22 +125,13 @@ export function SourceDialog({ onClose }: { onClose(): void }) {
             )}
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-8">
-          <Toggle
-            plain
-            label={t("动态码率")}
-            hint={t(share.dynamic ? "随网速升降，最高到这个码率" : "固定不变，网速不够时会卡")}
-            checked={share.dynamic}
-            onChange={(dynamic) => change({ dynamic })}
-          />
-          <Toggle
-            plain
-            label={t("同时共享声音")}
-            hint={t(picked?.kind === "window" ? "只包含这个程序的声音" : "电脑的全部声音，不含队友说话")}
-            checked={share.audio}
-            onChange={(audio) => change({ audio })}
-          />
-        </div>
+        <Toggle
+          plain
+          label={t("同时共享声音")}
+          hint={t(picked?.kind === "window" ? "只包含这个程序的声音" : "电脑的全部声音，不含队友说话")}
+          checked={share.audio}
+          onChange={(audio) => change({ audio })}
+        />
         <div className="flex items-center gap-5">
           <p className={`min-w-0 flex-1 ${error ? "text-red" : "text-dim"}`}>
             {error ? say(error) : picked && realHeight(share.height, picked) < share.height && t("画面本身只有 {w}×{h}，会按原尺寸共享", { w: picked.width, h: picked.height })}

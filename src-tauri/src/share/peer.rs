@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pixeltalkie_core::rate::{self, Governor};
+use pixeltalkie_core::rate::{self, Governor, KeyGate};
 use str0m::{
     bwe::{Bitrate, BweKind},
     change::SdpOffer,
@@ -32,7 +32,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Peer {
     rtc: Rtc,
-    /// 过滤 WebRTC 的网速误判，决定按多宽的线路来发
+    /// 不让 WebRTC 的网速误判拖慢发送，并看出线路是不是堵了
     governor: Governor,
     sockets: Vec<Arc<UdpSocket>>,
     video: Option<Mid>,
@@ -40,6 +40,8 @@ pub struct Peer {
     connected: bool,
     /// 还没收到完整画面之前，后续的增量画面没法解码，不发
     has_key: bool,
+    /// 他要完整画面时，什么时候给
+    gate: KeyGate,
 }
 
 pub struct Feeds {
@@ -75,10 +77,10 @@ async fn until(t: Instant) {
 }
 
 impl Peer {
-    /// 处理观众发来的连接请求，返回应答。kbps 是画面码率的上限；fixed 时不管线路怎样都按它发。
-    pub async fn accept(offer: &str, addresses: &[Ipv4Addr], kbps: u32, fixed: bool) -> Result<(Peer, String), String> {
+    /// 处理观众发来的连接请求，返回应答。kbps 是画面的码率，不管线路怎样都按它发。
+    pub async fn accept(offer: &str, addresses: &[Ipv4Addr], kbps: u32) -> Result<(Peer, String), String> {
         let offer = SdpOffer::from_sdp_string(offer).map_err(|e| format!("连接请求无效：{e}"))?;
-        let governor = Governor::new(kbps, fixed);
+        let governor = Governor::new(kbps, true);
         let mut rtc = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
@@ -87,6 +89,7 @@ impl Peer {
             // 要最新的估算，平滑交给 governor
             .set_bwe_smoothing(false)
             .set_stats_interval(Some(rate::STATS_EVERY))
+            .set_mtu(rate::MTU)
             .build(Instant::now());
         // 每个本机地址单独绑一个端口，这样才知道数据是从哪张网卡进来的
         let mut sockets = Vec::new();
@@ -103,7 +106,7 @@ impl Peer {
         }
         let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| format!("无法建立连接：{e}"))?;
         rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::kbps(governor.wish() as u64));
-        Ok((Peer { rtc, governor, sockets, video: None, audio: None, connected: false, has_key: false }, answer.to_sdp_string()))
+        Ok((Peer { rtc, governor, sockets, video: None, audio: None, connected: false, has_key: false, gate: KeyGate::default() }, answer.to_sdp_string()))
     }
 
     /// 一直运行到观众离开、共享结束或连接断开。
@@ -138,6 +141,9 @@ impl Peer {
             if !self.connected && born.elapsed() > CONNECT_TIMEOUT {
                 break;
             }
+            if self.gate.due(Instant::now(), self.governor.congested()) {
+                control.want_key.store(true, Ordering::Relaxed);
+            }
             let wake = wake.min(Instant::now() + Duration::from_millis(200));
             let ok = tokio::select! {
                 _ = &mut stop => break,
@@ -150,7 +156,7 @@ impl Peer {
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         // 跟不上时中间的画面已经丢了，要一张完整的重新开始
                         self.has_key = false;
-                        control.want_key.store(true, Ordering::Relaxed);
+                        self.gate.want();
                         true
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -192,7 +198,7 @@ impl Peer {
                         MediaKind::Video => self.video = Some(m.mid),
                         MediaKind::Audio => self.audio = Some(m.mid),
                     },
-                    Event::KeyframeRequest(_) => control.want_key.store(true, Ordering::Relaxed),
+                    Event::KeyframeRequest(_) => self.gate.want(),
                     Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
                         let reset = self.governor.estimate(Instant::now(), (estimate.as_u64() / 1000) as u32);
                         self.steer(id, control, reset);
@@ -218,7 +224,7 @@ impl Peer {
             bwe.set_bitrate(Bitrate::ZERO, Bitrate::kbps(self.governor.wish() as u64));
             bwe.reset(Bitrate::kbps(kbps as u64));
         }
-        control.set_line(id, self.governor.level(), self.governor.congested());
+        control.set_line(id, self.governor.congested());
     }
 
     fn send_video(&mut self, f: &VideoFrame, start: Instant) {
@@ -248,5 +254,67 @@ impl Peer {
         let Some(w) = self.audio.and_then(|m| self.rtc.writer(m)) else { return };
         let Some(pt) = w.payload_params().find(|p| p.spec().codec == Codec::Opus).map(|p| p.pt()) else { return };
         let _ = w.write(pt, f.at, MediaTime::new(f.samples, Frequency::FORTY_EIGHT_KHZ), f.data.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use str0m::{change::SdpAnswer, media::Direction};
+
+    /// 真的连上、发几张大画面，每个包都要装得进组网软件底下的隧道。
+    #[tokio::test]
+    async fn packets_fit_through_a_tunnel() {
+        const FRAMES: usize = 30;
+        let control = Arc::new(Control::new(10_000));
+        let ((video, _), (audio, _)) = (broadcast::channel(90), broadcast::channel(1));
+        let start = Instant::now();
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let here = socket.local_addr().unwrap();
+        let mut rtc = Rtc::builder().clear_codecs().enable_opus(true, false).enable_h264(true).build(start);
+        rtc.add_local_candidate(Candidate::host(here, "udp").unwrap());
+        let mut api = rtc.sdp_api();
+        api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = api.apply().unwrap();
+        let (peer, answer) = Peer::accept(&offer.to_sdp_string(), &[Ipv4Addr::LOCALHOST], 10_000).await.unwrap();
+        rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&answer).unwrap()).unwrap();
+        let feeds = Feeds { video: video.subscribe(), audio: audio.subscribe(), start };
+        let (_stop, stopped) = oneshot::channel();
+        tokio::spawn(peer.run(1, control.clone(), feeds, stopped));
+
+        let (mut packets, mut largest, mut seen, mut connected) = (0, 0, 0, false);
+        let mut buf = vec![0u8; 2048];
+        let mut frames = tokio::time::interval(Duration::from_millis(16));
+        while seen < FRAMES {
+            assert!(start.elapsed() < Duration::from_secs(10), "只收到 {seen} 张");
+            let wake = loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Timeout(t) => break t,
+                    Output::Transmit(t) => drop(socket.try_send_to(&t.contents, t.destination)),
+                    Output::Event(Event::Connected) => connected = true,
+                    Output::Event(Event::MediaData(_)) => seen += 1,
+                    _ => {}
+                }
+            };
+            tokio::select! {
+                r = socket.recv_from(&mut buf) => {
+                    let Ok((n, from)) = r else { continue };
+                    (packets, largest) = (packets + 1, largest.max(n));
+                    // 时不时丢一个，重传的包会大一点，也要量到
+                    if !connected || packets % 40 != 0 {
+                        let r = Receive::new(Protocol::Udp, from, here, &buf[..n]).unwrap();
+                        rtc.handle_input(Input::Receive(Instant::now(), r)).unwrap();
+                    }
+                }
+                _ = until(wake) => rtc.handle_input(Input::Timeout(Instant::now())).unwrap(),
+                _ = frames.tick(), if connected => {
+                    let mut data = vec![0, 0, 0, 1, 0x67, 0x64, 0x80, 0x33, 0xAC, 0, 0, 0, 1, 0x68, 0xEE, 0x3C, 0xB0, 0, 0, 0, 1, 0x65];
+                    data.resize(20_000, 0xAB);
+                    let _ = video.send(VideoFrame { data: data.into(), key: true, at: Instant::now() });
+                }
+            }
+        }
+        println!("{packets} packets, largest {largest}");
+        assert!(packets > FRAMES * 20 && largest <= rate::MAX_PACKET, "{packets} 个包，最大 {largest}");
     }
 }

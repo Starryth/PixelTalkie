@@ -6,10 +6,10 @@
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
-use pixeltalkie_core::rate::{self, Governor};
+use pixeltalkie_core::rate::{self, Governor, KeyGate};
 use serde_json::{json, Value};
 use str0m::{
     bwe::{Bitrate, BweKind},
@@ -26,6 +26,9 @@ const PLACEHOLDER: &str = "192.0.2.1";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// 最后一位观众走后稍等一下再断开，免得有人只是关掉重开
 const LINGER: Duration = Duration::from_secs(5);
+/// 和共享者断开后（例如他换了网络），每隔 RETRY 重新要一次，超过 GIVE_UP 才放弃
+const RETRY: Duration = Duration::from_secs(4);
+const GIVE_UP: Duration = Duration::from_secs(30);
 const KEY_INTERVAL: Duration = Duration::from_millis(400);
 const TICK: Duration = Duration::from_millis(100);
 const DEFAULT_KBPS: u32 = 8000;
@@ -33,7 +36,7 @@ const DEFAULT_KBPS: u32 = 8000;
 pub const SERVER: u32 = 0;
 
 pub enum Command {
-    /// 有人开始共享（码率，是不是固定不变；不固定时码率是上限），或者停止了共享
+    /// 有人开始共享（码率，是不是固定不变），或者停止了共享。0.9.6 及以前的软件可以不固定，那时码率是上限
     Share { owner: u32, rate: Option<(u32, bool)> },
     Watch { owner: u32, viewer: u32, sid: u64, sdp: String },
     Unwatch { owner: u32, viewer: u32 },
@@ -58,6 +61,8 @@ struct Viewer {
     leg: Leg,
     /// 收到完整画面之后，后续的增量画面才有意义
     has_key: bool,
+    /// 他要完整画面时，什么时候向共享者要
+    gate: KeyGate,
     governor: Governor,
     /// 有过网速的估算了
     known: bool,
@@ -68,14 +73,43 @@ struct Stream {
     sid: u64,
     pending: Option<SdpPendingOffer>,
     viewers: Vec<Viewer>,
-    /// 用来把画面和声音各自的时间换算到同一个时钟上
-    anchor: Option<(Instant, Duration)>,
+    clock: Clock,
+    /// 和共享者断开的时间，接回来就清掉
+    lost: Option<Instant>,
     want_key: bool,
     asked: Option<Instant>,
     idle: Option<Instant>,
     /// 上次告诉共享者的情况，见 audience
     told: (usize, u32, bool),
     told_at: Instant,
+}
+
+/// 把共享者那边画面和声音各自的时间，换算到本机的同一个时钟上，观众靠它对齐声画。
+#[derive(Default)]
+struct Clock {
+    /// 刚开始只知道两者都从共享开始算起，就拿第一帧到达的时间来对
+    first: Option<(Instant, Duration)>,
+    /// 共享者会定期报告“媒体时间几点几分对应他的时钟几点几分”。声卡和系统的时钟快慢不一，
+    /// 只按采样数算的话，几个小时后声音会差出零点几秒，所以有了报告就改用它
+    wall: Option<(Instant, SystemTime)>,
+}
+
+fn shift(at: Instant, from: f64, to: f64) -> Instant {
+    let d = Duration::from_secs_f64((to - from).abs());
+    if to >= from { at + d } else { at.checked_sub(d).unwrap_or(at) }
+}
+
+impl Clock {
+    /// arrived 是到达的时间，time 是媒体时间，report 是最近一次报告里的（共享者的时钟，媒体时间）。
+    fn at(&mut self, arrived: Instant, time: Duration, report: Option<(SystemTime, Duration)>) -> Instant {
+        let (at, zero) = *self.first.get_or_insert((arrived, time));
+        let plain = shift(at, zero.as_secs_f64(), time.as_secs_f64());
+        let Some((clock, media)) = report else { return plain };
+        let secs = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+        let now = secs(clock) + (time.as_secs_f64() - media.as_secs_f64());
+        let (at, zero) = *self.wall.get_or_insert((plain, SystemTime::UNIX_EPOCH + Duration::from_secs_f64(now.max(0.0))));
+        shift(at, secs(zero), now)
+    }
 }
 
 impl Leg {
@@ -100,7 +134,11 @@ impl Leg {
                 // 发送缓冲满了就丢，丢包重传会补上
                 Ok(Output::Transmit(t)) => drop(socket.try_send_to(&t.contents, t.destination)),
                 Ok(Output::Event(Event::Connected)) => self.connected = true,
-                Ok(Output::Event(Event::IceConnectionStateChange(IceConnectionState::Disconnected))) => return false,
+                // 它自己还会等着对方回来，但换了网络的人是回不来的，所以直接结束，由 tick 来收拾
+                Ok(Output::Event(Event::IceConnectionStateChange(IceConnectionState::Disconnected))) => {
+                    self.rtc.disconnect();
+                    return false;
+                }
                 Ok(Output::Event(Event::MediaAdded(m))) => match m.kind {
                     MediaKind::Video => self.video = Some(m.mid),
                     MediaKind::Audio => self.audio = Some(m.mid),
@@ -152,6 +190,7 @@ impl Viewer {
 }
 
 /// 要告诉共享者的情况：连着的观众有几位，最慢的那位网速多少（0 是还不知道，或者码率固定、不用管），有没有人的线路正堵着。
+/// 网速只有旧版软件用得上，它们会照着调码率。
 fn audience(viewers: &[Viewer], fixed: bool) -> (usize, u32, bool) {
     let on = || viewers.iter().filter(|v| v.leg.connected);
     let slowest = on().filter(|v| v.known && !fixed).map(|v| v.governor.level()).min();
@@ -161,9 +200,8 @@ fn audience(viewers: &[Viewer], fixed: bool) -> (usize, u32, bool) {
 impl Stream {
     /// 收到共享者的一帧，转给所有观众。
     fn forward(&mut self, d: &MediaData, socket: &UdpSocket) {
-        let time = Duration::from(d.time);
-        let (from, zero) = *self.anchor.get_or_insert((d.network_time, time));
-        let at = if time >= zero { from + (time - zero) } else { from.checked_sub(zero - time).unwrap_or(from) };
+        let report = d.last_sender_info.as_ref().map(|i| (i.ntp_time, i.rtp_time.into()));
+        let at = self.clock.at(d.network_time, d.time.into(), report);
         let key = d.is_keyframe();
         if Some(d.mid) == self.up.video {
             if key {
@@ -183,6 +221,7 @@ impl Stream {
     /// 处理完所有观众那边积累的输出，去掉已经断开的。
     fn settle(&mut self, socket: &UdpSocket) {
         let mut events = Vec::new();
+        let now = Instant::now();
         self.viewers.retain_mut(|v| {
             let was = v.leg.connected;
             let alive = loop {
@@ -190,7 +229,7 @@ impl Stream {
                 let mut again = false;
                 for e in events.drain(..) {
                     match e {
-                        Event::KeyframeRequest(_) => self.want_key = true,
+                        Event::KeyframeRequest(_) => v.gate.want(),
                         e => again |= v.judge(e),
                     }
                 }
@@ -198,7 +237,7 @@ impl Stream {
                     break alive;
                 }
             };
-            self.want_key |= v.leg.connected && !was;
+            self.want_key |= v.leg.connected && (!was || v.gate.due(now, v.governor.congested()));
             alive
         });
     }
@@ -317,12 +356,26 @@ impl Hub {
     }
 
     fn tick(&mut self) {
-        let mut over = Vec::new();
+        let (mut over, mut again) = (Vec::new(), Vec::new());
         for (&owner, s) in &mut self.streams {
-            if !s.up.rtc.is_alive() || (!s.up.connected && s.up.born.elapsed() > CONNECT_TIMEOUT) {
-                log::warn!("和共享者 {owner} 的连接断开了");
-                over.push((owner, "和共享者的连接断开了"));
-                continue;
+            let limit = if s.lost.is_some() { RETRY } else { CONNECT_TIMEOUT };
+            if s.up.connected && s.up.rtc.is_alive() {
+                s.lost = None;
+            } else if !s.up.rtc.is_alive() || s.up.born.elapsed() > limit {
+                // 从来没接通过的不再试，多半是网络本来就不通
+                if s.lost.is_none() && s.up.connected {
+                    log::warn!("和共享者 {owner} 的连接断开了，试着重新接上");
+                    s.lost = Some(Instant::now());
+                }
+                if s.lost.is_none_or(|t| t.elapsed() > GIVE_UP) {
+                    log::warn!("接不上共享者 {owner}，放弃了");
+                    over.push((owner, "和共享者的连接断开了"));
+                    continue;
+                }
+                // 连接已经结束也等满 RETRY，免得对方还没联网就一直催
+                if s.up.born.elapsed() > RETRY && !s.viewers.is_empty() {
+                    again.push(owner);
+                }
             }
             s.viewers.retain(|v| v.leg.connected || v.leg.born.elapsed() < CONNECT_TIMEOUT);
             match (s.viewers.is_empty(), s.idle) {
@@ -355,6 +408,11 @@ impl Hub {
         }
         for (owner, reason) in over {
             self.end(owner, reason);
+        }
+        for owner in again {
+            if let Err(e) = self.open(owner) {
+                log::warn!("没法向共享者 {owner} 重新要画面：{e}");
+            }
         }
     }
 
@@ -422,13 +480,13 @@ impl Hub {
         }
         let s = self.streams.get_mut(&owner).expect("just opened");
         s.viewers.retain(|v| v.id != viewer);
-        s.viewers.push(Viewer { id: viewer, sid, leg: Leg::new(rtc), has_key: false, governor, known: false });
+        s.viewers.push(Viewer { id: viewer, sid, leg: Leg::new(rtc), has_key: false, gate: KeyGate::default(), governor, known: false });
         s.settle(&self.socket);
         signal(&self.tell, viewer, owner, json!({"k": "watch-answer", "sid": sid, "sdp": answer.to_sdp_string()}));
         Ok(())
     }
 
-    /// 向共享者要画面，和普通观众用的是同一套办法。
+    /// 向共享者要画面，和普通观众用的是同一套办法。已经有观众在等的，接着用。
     fn open(&mut self, owner: u32) -> Result<(), String> {
         let mut rtc = self.connection(None)?;
         let mut api = rtc.sdp_api();
@@ -438,21 +496,24 @@ impl Hub {
         self.serial += 1;
         let mut up = Leg::new(rtc);
         (up.video, up.audio) = (Some(video), Some(audio));
-        let now = Instant::now();
-        let mut s = Stream {
-            up,
-            sid: self.serial,
-            pending: Some(pending),
+        let fresh = || Stream {
+            up: Leg::new(Rtc::new(Instant::now())),
+            sid: 0,
+            pending: None,
             viewers: Vec::new(),
-            anchor: None,
+            clock: Clock::default(),
+            lost: None,
             want_key: true,
             asked: None,
             idle: None,
             told: (0, 0, false),
-            told_at: now,
+            told_at: Instant::now(),
         };
+        let s = self.streams.entry(owner).or_insert_with(fresh);
+        (s.up, s.sid, s.pending, s.clock, s.want_key, s.asked) = (up, self.serial, Some(pending), Clock::default(), true, None);
+        // 中间断过，要等下一张完整的画面
+        s.viewers.iter_mut().for_each(|v| v.has_key = false);
         s.drain_up(&self.socket);
-        self.streams.insert(owner, s);
         signal(&self.tell, owner, SERVER, json!({"k": "watch", "sid": self.serial, "sdp": offer.to_sdp_string()}));
         Ok(())
     }
@@ -468,6 +529,7 @@ impl Hub {
             // 要最新的估算和定期的统计，平滑和判断由 Governor 来做
             .set_bwe_smoothing(false)
             .set_stats_interval(estimate.map(|_| rate::STATS_EVERY))
+            .set_mtu(rate::MTU)
             .build(Instant::now());
         rtc.add_local_candidate(Candidate::host(self.here, "udp").map_err(|e| e.to_string())?);
         Ok(rtc)
@@ -501,7 +563,7 @@ pub fn command(from: u32, to: u32, data: &Value) -> Option<Command> {
 pub fn share_state(owner: u32, state: &Value) -> Command {
     let share = &state["share"];
     let kbps = share["kbps"].as_u64().map_or(DEFAULT_KBPS, |k| k.clamp(500, 50_000) as u32);
-    // 旧版软件不写 dynamic，码率都是跟着网速走的
+    // 现在的软件总是写 false。0.9.5 和 0.9.6 可能写 true，更早的不写，都是码率跟着网速走
     let rate = share.is_object().then(|| (kbps, share["dynamic"] == false));
     Command::Share { owner, rate }
 }
@@ -512,7 +574,7 @@ mod tests {
     use std::{
         net::Ipv4Addr,
         sync::{
-            atomic::{AtomicU64, Ordering},
+            atomic::{AtomicU64, AtomicUsize, Ordering},
             Arc, Mutex,
         },
     };
@@ -528,7 +590,10 @@ mod tests {
     /// 服务器告诉共享者的网速（kbps），0 是还不知道
     type Slowest = Arc<AtomicU64>;
 
-    /// 不解码也不编码，只看数据有没有按时送到。有 sharer 时发假的 H.264 画面，码率像软件里那样跟着网速走。
+    /// 服务器发出的最大的包
+    static LARGEST: AtomicUsize = AtomicUsize::new(0);
+
+    /// 不解码也不编码，只看数据有没有按时送到。有 sharer 时发假的 H.264 画面，码率像旧版软件那样跟着网速走。
     async fn client(mut rtc: Rtc, socket: UdpSocket, mut video: Option<Mid>, sharer: Option<Slowest>, zero: Instant, seen: Seen) {
         let here = socket.local_addr().unwrap();
         let (mut connected, mut want_key, mut sent) = (false, true, 0u64);
@@ -558,6 +623,7 @@ mod tests {
                 r = socket.recv_from(&mut buf) => {
                     let mut next = r.ok();
                     while let Some((n, from)) = next {
+                        LARGEST.fetch_max(n, Ordering::Relaxed);
                         let _ = rtc.handle_input(Input::Receive(Instant::now(), Receive::new(Protocol::Udp, from, here, &buf[..n]).unwrap()));
                         next = socket.try_recv_from(&mut buf).ok();
                     }
@@ -613,7 +679,7 @@ mod tests {
         for fixed in [true, false] {
             let mut leg = Leg::new(Rtc::new(Instant::now()));
             leg.connected = true;
-            let mut v = Viewer { id: 1, sid: 1, leg, has_key: true, governor: Governor::new(8000, fixed), known: false };
+            let mut v = Viewer { id: 1, sid: 1, leg, has_key: true, gate: KeyGate::default(), governor: Governor::new(8000, fixed), known: false };
             assert_eq!(audience(std::slice::from_ref(&v), fixed), (1, 0, false));
             let mut now = Instant::now();
             v.governor.estimate(now, 10_000);
@@ -629,6 +695,69 @@ mod tests {
             v.leg.connected = false;
             assert_eq!(audience(&[v], fixed), (0, 0, false));
         }
+    }
+
+    /// 共享者的连接断了：观众留着，重新向他要一次；一直接不上才告诉观众。
+    #[tokio::test]
+    async fn a_lost_sharer_is_asked_again() {
+        let socket = crate::bind((Ipv4Addr::LOCALHOST, 0).into(), crate::Language::Zh).unwrap();
+        let said: Arc<Mutex<Vec<(u32, Value)>>> = Arc::default();
+        let log = said.clone();
+        let mut hub = Hub::new(Box::new(move |to, m| log.lock().unwrap().push((to, m["data"].clone()))), socket, 1);
+        hub.command(share_state(9, &json!({"share": {"kbps": 8000, "dynamic": false}})));
+        let (mut rtc, _) = peer(false);
+        let mut api = rtc.sdp_api();
+        api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let sdp = api.apply().unwrap().0.to_sdp_string();
+        hub.command(command(1, 9, &json!({"k": "watch", "sid": 5, "sdp": sdp})).unwrap());
+        // 各种消息里，发给 to 的某一种有几条
+        let heard = |to: u32, k: &str| said.lock().unwrap().iter().filter(|(t, d)| *t == to && d["k"] == k).count();
+        assert_eq!((heard(9, "watch"), heard(1, "watch-answer")), (1, 1));
+
+        let past = |ago: Duration| Instant::now().checked_sub(ago).unwrap();
+        fn up(hub: &mut Hub) -> &mut Stream {
+            hub.streams.get_mut(&9).unwrap()
+        }
+        // 刚断开，马上重新要
+        let s = up(&mut hub);
+        (s.up.connected, s.up.born, s.viewers[0].has_key) = (true, past(RETRY * 2), true);
+        s.up.rtc.disconnect();
+        hub.tick();
+        assert_eq!(heard(9, "watch"), 2);
+        let s = up(&mut hub);
+        assert!(s.sid == 2 && s.up.rtc.is_alive() && s.viewers.len() == 1 && !s.viewers[0].has_key);
+        // 他还没回应：过一会儿再要，不会每次都要
+        hub.tick();
+        assert_eq!(heard(9, "watch"), 2);
+        up(&mut hub).up.born = past(RETRY * 2);
+        hub.tick();
+        assert_eq!((heard(9, "watch"), heard(1, "watch-error")), (3, 0));
+        // 一直不来
+        let s = up(&mut hub);
+        (s.up.born, s.lost) = (past(RETRY * 2), Some(past(GIVE_UP * 2)));
+        hub.tick();
+        assert!(hub.streams.is_empty());
+        assert_eq!((heard(9, "watch"), heard(1, "watch-error")), (3, 1));
+    }
+
+    /// 声卡比系统时钟快一点点，几个小时后声音和画面仍要对得上。
+    #[test]
+    fn sound_does_not_drift_away() {
+        const HOURS: f64 = 4.0;
+        let (start, wall) = (Instant::now(), SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000));
+        let secs = Duration::from_secs_f64;
+        let mut c = Clock::default();
+        // 声音的媒体时间比真实时间快万分之一，第 1 秒起有报告
+        let fast = |t: f64| secs(t * 1.0001);
+        let (mut sound, mut picture) = (start, start);
+        for t in [0.0, 0.5, 1.5, 60.0, HOURS * 3600.0] {
+            let report = (t > 1.0).then(|| t - 0.7);
+            sound = c.at(start + secs(t), fast(t), report.map(|r| (wall + secs(r), fast(r))));
+            picture = c.at(start + secs(t), secs(t), report.map(|r| (wall + secs(r), secs(r))));
+            let apart = sound.max(picture) - sound.min(picture);
+            assert!(apart < Duration::from_millis(5), "第 {t} 秒差了 {apart:?}");
+        }
+        assert!((picture - start).as_secs_f64() - HOURS * 3600.0 < 0.01 && sound > start);
     }
 
     /// 已经结束的连接不能一直到点，否则在收拾掉它之前会空转。
@@ -700,6 +829,9 @@ mod tests {
         seen.values().for_each(|s| s.lock().unwrap().clear());
         tokio::time::sleep(Duration::from_secs(6)).await;
         assert!(slowest.load(Ordering::Relaxed) * 85 / 100 > KBPS * 9 / 10);
+        let largest = LARGEST.load(Ordering::Relaxed);
+        println!("largest packet {largest}");
+        assert!((rate::MAX_PACKET / 2..=rate::MAX_PACKET).contains(&largest));
         for (id, s) in &seen {
             let s = s.lock().unwrap();
             let mut late: Vec<_> = s.iter().map(|f| f.1).collect();

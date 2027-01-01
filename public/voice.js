@@ -1,5 +1,5 @@
 // 麦克风处理链，跑在音频线程里：
-// 降噪 → 去掉低频轰鸣、提一点清晰度 → 把音量拉平 → 麦克风音量 → 防爆音 → 语音感应
+// 降噪 → 去掉低频轰鸣、提一点清晰度、压低突然变响的字 → 麦克风音量 → 防爆音 → 语音感应
 // 输出 0 是要发出去的声音；输出 1 不经过语音感应，用来画电平条
 const FRAME = 480;
 const db = (power) => 10 * Math.log10(power + 1e-10);
@@ -33,7 +33,7 @@ class Biquad {
   }
 }
 
-/** RNNoise，每次处理 480 个采样（10 毫秒），顺便给出这一段是不是人声。 */
+/** RNNoise，每次处理 480 个采样（10 毫秒）。voice 是它判断上一段是人声的把握，用来决定能不能歇着。 */
 class Denoiser {
   constructor(wasm, model) {
     const { exports } = new WebAssembly.Instance(new WebAssembly.Module(wasm), {});
@@ -84,13 +84,13 @@ class Denoiser {
       this.recent.push(oldest);
       this.dozing = true;
       x.fill(0);
-      return 0;
+      return;
     }
     if (this.dozing) {
       this.dozing = false;
       for (const r of this.recent) this.compute(r);
     }
-    return (this.voice = this.compute(x));
+    this.voice = this.compute(x);
   }
 
   compute(x) {
@@ -102,45 +102,20 @@ class Denoiser {
   }
 }
 
-/** 慢慢把每个人的说话声调到差不多响。只在有人声时调整，安静时不会把噪声越放越大。 */
-class Leveler {
-  constructor() {
-    this.speech = -26;
-    this.floor = -70;
-    this.heard = 0;
-    this.gain = 0;
-  }
-  /** voice：降噪给出的人声把握；没有降噪时为 null，靠响度和底噪的差别判断。返回这一段结束时的增益（分贝） */
-  next(level, voice, secs) {
-    const { floor } = this;
-    this.floor = level < floor ? floor + (level - floor) * Math.min(1, secs / 0.1) : Math.min(-35, floor + 3 * secs);
-    if (level > -55 && (voice === null ? level > floor + 14 : voice > 0.6)) {
-      // 刚开口时学得快，之后放慢；往响的方向跟得快，往轻的方向跟得慢
-      const fast = this.heard < 1.5;
-      this.heard += secs;
-      const tau = level > this.speech ? (fast ? 0.08 : 0.25) : fast ? 1 : 2.5;
-      this.speech += (level - this.speech) * (1 - Math.exp(-secs / tau));
-      let want = Math.min(20, Math.max(-12, TARGET - this.speech));
-      if (voice === null) want = Math.min(want, Math.max(0, -52 - this.floor));
-      this.gain += Math.min(12 * secs * (fast ? 3 : 1), Math.max(-30 * secs, want - this.gain));
-    }
-    return this.gain;
-  }
-}
-const TARGET = -18;
+/** 人声增强时，比这更响（分贝）的部分会压下来一些 */
+const LOUD = -22;
+/** 防爆音：波形最高只到这里 */
 const CEILING = 0.8;
 
 class VoiceChain extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.set = { active: true, denoise: false, enhance: true, level: true, gain: 1, threshold: null };
+    this.set = { active: true, denoise: false, enhance: true, gain: 1, threshold: null };
     this.denoiser = null;
     this.lowcut = new Biquad("highpass", 85, 0.707);
     // 压一点闷的部分，提一点咬字的部分
     this.mud = new Biquad("peak", 280, 0.9, -2.5);
     this.presence = new Biquad("peak", 3400, 0.8, 4);
-    this.leveler = new Leveler();
-    this.auto = 1;
     this.squeeze = 0;
     this.manual = 1;
     this.peak = 0;
@@ -162,24 +137,23 @@ class VoiceChain extends AudioWorkletProcessor {
   }
 
   /** 降噪之后的部分，原地处理前 n 个采样。 */
-  polish(x, n, voice) {
+  polish(x, n) {
     const { set } = this;
     const secs = n / sampleRate;
+    let over = 0;
     if (set.enhance) {
       this.lowcut.run(x, n);
       this.mud.run(x, n);
       this.presence.run(x, n);
+      // 把突然拔高的音节压下来一些，轻的字就显得更清楚
+      let sum = 0;
+      for (let i = 0; i < n; i++) sum += x[i] * x[i];
+      over = Math.max(0, db(sum / n) - LOUD) * 0.4;
     }
-    let sum = 0;
-    for (let i = 0; i < n; i++) sum += x[i] * x[i];
-    const level = db(sum / n);
-    const auto = set.level ? amp(this.leveler.next(level, voice, secs)) : 1;
-    // 把突然拔高的音节压下来一些，轻的字就显得更清楚
-    const over = set.enhance ? Math.max(0, level + 20 * Math.log10(auto) - (TARGET - 4)) * 0.4 : 0;
     const squeeze = this.squeeze + (over - this.squeeze) * (1 - Math.exp(-secs / (over > this.squeeze ? 0.008 : 0.12)));
-    const from = this.auto * amp(-this.squeeze) * this.manual;
-    const to = auto * amp(-squeeze) * set.gain;
-    [this.auto, this.squeeze, this.manual] = [auto, squeeze, set.gain];
+    const from = amp(-this.squeeze) * this.manual;
+    const to = amp(-squeeze) * set.gain;
+    [this.squeeze, this.manual] = [squeeze, set.gain];
     const release = Math.exp(-1 / (0.06 * sampleRate));
     let { peak } = this;
     for (let i = 0; i < n; i++) {
@@ -220,22 +194,23 @@ class VoiceChain extends AudioWorkletProcessor {
     if (this.set.denoise && this.denoiser && n === FRAME && !this.filled) {
       // 每次正好 10 毫秒，不用攒，少一段延迟
       if (x) y.set(x);
-      this.polish(y, n, this.denoiser.run(y));
+      this.denoiser.run(y);
+      this.polish(y, n);
     } else if (this.set.denoise && this.denoiser) {
       // 攒够 480 个采样处理一次；ready 里是上一次的结果，正好一边读一边写
       for (let i = 0; i < n; i++) {
         y[i] = this.ready[this.filled];
         this.frame[this.filled] = x ? x[i] : 0;
         if (++this.filled === FRAME) {
-          const voice = this.denoiser.run(this.frame);
-          this.polish(this.frame, FRAME, voice);
+          this.denoiser.run(this.frame);
+          this.polish(this.frame, FRAME);
           [this.frame, this.ready] = [this.ready, this.frame];
           this.filled = 0;
         }
       }
     } else {
       if (x) y.set(x);
-      this.polish(y, n, null);
+      this.polish(y, n);
     }
     this.gate(y, out, n);
     return true;

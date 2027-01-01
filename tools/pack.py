@@ -6,8 +6,10 @@ import hashlib, json, os, shutil, sys, tarfile
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 VERSION = json.load(open("package.json", encoding="utf8"))["version"]
 OUT = f"release/{VERSION}/"
-APP = ["src", "public", "core/src", "src-tauri/src", "src-tauri/build.rs", "package.json", "src-tauri/Cargo.toml"]
-SERVER = ["src", "public", "core/src", "server/src", "package.json", "server/Cargo.toml"]
+PAGE = ["src", "public", "index.html", "vite.config.ts", "package.json", "package-lock.json"]
+CORE = ["core/src", "core/Cargo.toml"]
+APP = [*PAGE, *CORE, "src-tauri/src", "src-tauri/build.rs", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json"]
+SERVER = [*PAGE, *CORE, "server/src", "server/build.rs", "server/Cargo.toml", "server/Cargo.lock"]
 INSTALL = ["server/linux/install.sh", "server/linux/pixeltalkie-server.service"]
 # 名字里不带版本号：README 的下载链接不用每次改，更新时直接覆盖，防火墙也不会再问一遍
 FILES = [
@@ -26,8 +28,13 @@ def newest(paths):
 
 
 problems = [] if wanted else ["没有这个名字的文件，可以选：" + "  ".join(f[0] for f in FILES)]
+# 网页先编译到 dist，再装进程序里。只重新编译程序的话，装进去的还是旧网页
+if not os.path.exists("dist/index.html"):
+    problems.append("网页还没有编译，先运行 npm run build")
+elif os.path.getmtime("dist/index.html") < os.path.getmtime(newest(PAGE)):
+    problems.append(f"网页编译之后又改过 {newest(PAGE)}，先运行 npm run build，再重新编译程序")
 for name, program, sources in wanted:
-    source = newest(sources)
+    source = newest([*sources, *(["dist"] if os.path.isdir("dist") else [])])
     if not os.path.exists(program):
         problems.append(f"{name}：还没有编译")
     elif os.path.getmtime(program) < os.path.getmtime(source):

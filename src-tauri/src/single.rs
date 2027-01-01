@@ -16,7 +16,7 @@ use windows::{
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
         UI::WindowsAndMessaging::{
-            AllowSetForegroundWindow, FindWindowExW, GetWindowThreadProcessId, MessageBoxW, ASFW_ANY, MB_ICONINFORMATION, MB_SETFOREGROUND,
+            AllowSetForegroundWindow, FindWindowExW, GetClassNameW, GetWindowThreadProcessId, MessageBoxW, ASFW_ANY, MB_ICONINFORMATION, MB_SETFOREGROUND,
         },
     },
 };
@@ -37,6 +37,8 @@ pub fn first() -> bool {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // 刚下载了新版，旧版却还在托盘里：只把旧的叫出来的话，会以为已经换好了
             if let Some(old) = other_version() {
+                // 提示框可能会一直开着。不放手的话，旧版退出后再打开新版，还会以为有另一个在运行
+                let _ = CloseHandle(bell);
                 // 页面还没打开，不知道软件里选的语言，按系统的来。低 10 位是语种，4 是中文
                 let text = if GetUserDefaultUILanguage() & 0x3ff == 4 {
                     format!(
@@ -78,6 +80,12 @@ fn other_version() -> Option<PathBuf> {
         let mut window = None;
         while let Ok(next) = unsafe { FindWindowExW(None, window, None, title) } {
             window = Some(next);
+            // 上面那个提示框也叫这个名字，不是软件的窗口
+            let mut class = [0u16; 16];
+            let n = unsafe { GetClassNameW(next, &mut class) } as usize;
+            if class[..n] == "#32770".encode_utf16().collect::<Vec<_>>() {
+                continue;
+            }
             let Some(path) = program_of(next).filter(ours) else { continue };
             if path == me || std::fs::read(&path).is_ok_and(|b| b == mine) {
                 return None;

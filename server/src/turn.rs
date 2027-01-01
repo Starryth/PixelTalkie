@@ -71,7 +71,8 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// secret 固定不变，服务器重启后成员手里的账号仍然有效，语音能自己恢复。
+    /// secret 重启后也不变，成员手里的账号仍然有效，语音能自己恢复。
+    /// 它不能由密码算出来：账号的签名在网上是看得见的，那样就能拿去试密码。
     pub fn new(secret: [u8; 32]) -> Turn {
         Turn { secret, nonce: hex::encode(rand::random::<[u8; 12]>()), by_client: HashMap::new(), all: HashMap::new(), next: 0 }
     }

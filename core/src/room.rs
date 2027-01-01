@@ -67,6 +67,8 @@ const DEAD_AFTER: Duration = Duration::from_secs(10);
 /// 意外断线的人先保留位置，这段时间内连回来就当没走过
 const HOLD_SEAT: Duration = Duration::from_secs(12);
 const MAX_TEXT: usize = 4000;
+/// 静音、头像、共享的尺寸这些，正常只有一两百字节
+const MAX_STATE: usize = 2000;
 const MAX_IMAGE: usize = 1_500_000;
 const CHAT_COUNT: usize = 300;
 /// 聊天记录会整份发给新来的人，所以限制总大小，超出时先丢旧图片
@@ -207,12 +209,12 @@ impl Room {
     fn blocked(&self, ip: IpAddr) -> bool {
         let mut f = self.failures.lock().unwrap();
         f.retain(|_, (_, at)| at.elapsed() < FAILURE_WINDOW);
-        f.get(&ip).is_some_and(|(n, _)| *n >= MAX_FAILURES)
+        f.get(&web::source(ip)).is_some_and(|(n, _)| *n >= MAX_FAILURES)
     }
 
     fn record_failure(&self, ip: IpAddr) {
         let mut f = self.failures.lock().unwrap();
-        let e = f.entry(ip).or_insert((0, Instant::now()));
+        let e = f.entry(web::source(ip)).or_insert((0, Instant::now()));
         e.0 += 1;
         e.1 = Instant::now();
     }
@@ -248,6 +250,11 @@ fn signer(key: &[u8; 32], parts: &[&[u8]]) -> Hmac<Sha256> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
     parts.iter().for_each(|p| mac.update(p));
     mac
+}
+
+/// 别人的界面会直接拿状态来用，所以不像样的不收。
+fn proper_state(state: &Value) -> bool {
+    state.is_object() && state.to_string().len() <= MAX_STATE
 }
 
 /// 把用户输入的名字清理成单行短文本。
@@ -378,7 +385,7 @@ async fn upgrade(
         // 公网上不能不加密。多半是把服务器地址填到了“附近的房间”里
         return ws.on_upgrade(|socket| deny(socket, "use-server"));
     }
-    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| serve(room, socket, peer.addr.ip()))
+    ws.max_message_size(MAX_MESSAGE).max_frame_size(MAX_MESSAGE).on_upgrade(move |socket| serve(room, socket, peer.addr.ip()))
 }
 
 #[derive(Deserialize)]
@@ -441,6 +448,10 @@ async fn serve(room: Arc<Room>, mut socket: WebSocket, ip: IpAddr) {
     }
     let mut answer = None;
     if let Some(key) = &room.key {
+        // 刚连上时查过一次，但可以先开一批连接，再一起试
+        if room.blocked(ip) {
+            return deny(socket, "blocked").await;
+        }
         let given = join.proof.and_then(|p| hex::decode(p).ok()).unwrap_or_default();
         let Some(binding) = room.verify(key, &nonce, &given) else {
             room.record_failure(ip);
@@ -476,7 +487,7 @@ async fn serve(room: Arc<Room>, mut socket: WebSocket, ip: IpAddr) {
                 let taken: Vec<String> = members.iter().filter(|(other, m)| **other != id && !m.away).map(|(_, m)| m.name.clone()).collect();
                 name = unique_name(name, &taken);
                 let (_, seq, old) = seat.unwrap_or((true, conn, json!({})));
-                let state = if join.state.is_object() { join.state } else { old };
+                let state = if proper_state(&join.state) { join.state } else { old };
                 let me = Member { name: name.clone(), state, addrs, can_host, seq, secret: join.secret, conn, away: false, tx };
                 let mut joined = me.info(id);
                 joined["t"] = "joined".into();
@@ -574,7 +585,7 @@ fn handle(room: &Room, from: u32, text: &str) -> bool {
                 room.tell(to, &json!({"t": "signal", "from": from, "data": data}));
             }
         }
-        Ok(ClientMsg::State { state }) => {
+        Ok(ClientMsg::State { state }) if proper_state(&state) => {
             if let Some(m) = room.members.lock().unwrap().get_mut(&from) {
                 m.state = state.clone();
             }
@@ -602,7 +613,7 @@ fn handle(room: &Room, from: u32, text: &str) -> bool {
             }
         }
         Ok(ClientMsg::Bye) => return false,
-        Ok(ClientMsg::Join(_)) | Err(_) => {}
+        Ok(ClientMsg::Join(_) | ClientMsg::State { .. }) | Err(_) => {}
     }
     true
 }
@@ -659,6 +670,15 @@ mod tests {
         }
         assert!(room.blocked(ip));
         assert!(!room.blocked("26.1.2.4".parse().unwrap()));
+    }
+
+    #[test]
+    fn strange_states_are_refused() {
+        assert!(proper_state(&json!({"muted": true, "avatar": "cat", "share": null})));
+        assert!(proper_state(&json!({})));
+        for bad in [Value::Null, json!([1]), json!("x"), json!({"avatar": "x".repeat(MAX_STATE)})] {
+            assert!(!proper_state(&bad));
+        }
     }
 
     #[test]

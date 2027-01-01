@@ -44,13 +44,42 @@ impl Target {
         }
     }
 
-    /// 窗口所属的程序。
+    /// 窗口已经被关掉了。
+    pub fn gone(self) -> bool {
+        matches!(self, Target::Window(h) if !unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool())
+    }
+
+    /// 窗口所属的程序。应用商店里的程序，外面那层窗口是系统代开的，要看里面那层是谁的，不然录不到它的声音。
     pub fn process(self) -> Option<u32> {
         let Target::Window(h) = self else { return None };
-        let mut pid = 0;
-        unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
-        (pid != 0).then_some(pid)
+        let h = HWND(h as *mut _);
+        let mut class = [0u16; 64];
+        let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+        let (outer, mut inner) = (process_of(h), 0u32);
+        if String::from_utf16_lossy(&class[..n]) == "ApplicationFrameWindow" {
+            let mut found = (outer, &mut inner);
+            unsafe {
+                let _ = EnumChildWindows(Some(h), Some(on_child), LPARAM(&mut found as *mut _ as isize));
+            }
+        }
+        [inner, outer].into_iter().find(|pid| *pid != 0)
     }
+}
+
+fn process_of(h: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+
+/// 找到第一个属于别的程序的下级窗口就停。
+unsafe extern "system" fn on_child(h: HWND, p: LPARAM) -> BOOL {
+    let (outer, inner) = &mut *(p.0 as *mut (u32, &mut u32));
+    let pid = process_of(h);
+    if pid != 0 && pid != *outer {
+        **inner = pid;
+    }
+    (**inner == 0).into()
 }
 
 #[derive(Serialize)]
@@ -124,9 +153,7 @@ unsafe fn window_source(h: HWND) -> Option<Source> {
     }
     let mut cloaked = 0u32;
     let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
-    let mut pid = 0;
-    GetWindowThreadProcessId(h, Some(&mut pid));
-    if cloaked != 0 || pid == std::process::id() {
+    if cloaked != 0 || process_of(h) == std::process::id() {
         return None;
     }
     let mut buf = [0u16; 256];
